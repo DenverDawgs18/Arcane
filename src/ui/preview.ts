@@ -106,7 +106,7 @@ function roleOf(hand: RawHand, g: GestureState | null, aimLabel: 'Left' | 'Right
 }
 
 function drawLabel(ctx: CanvasRenderingContext2D, x: number, y: number, g: HandGesture, role: 'aim' | 'off', color: string, size: number): void {
-  const text = `${role === 'aim' ? 'AIM' : 'SHIELD'} · ${POSE_LABEL[g.pose]} ${Math.round(g.confidence * 100)}%`;
+  const text = `${role === 'aim' ? 'CASTING' : 'OFF HAND'} · ${POSE_LABEL[g.pose]} ${Math.round(g.confidence * 100)}%`;
   ctx.font = `600 ${size}px ui-monospace, Menlo, monospace`;
   const tw = ctx.measureText(text).width;
   const bx = Math.max(2, Math.min(ctx.canvas.width - tw - 10, x - tw / 2 - 4));

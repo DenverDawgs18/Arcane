@@ -54,7 +54,7 @@ The webcam needs a secure context. `localhost` and the deployed HTTPS site both 
 
 You start with Firebolt, Meditate and Ward. The others are learned as rewards. Performing the gesture of a spell you haven't learned yet tells you which spell it belongs to. Raise both fists above your head for one second to pause.
 
-In menus your pointing finger is a cursor: point at a button or reward card and pinch to choose.
+To begin a duel (and to dismiss the "you have learned" card), just **hold up an open palm** for a moment; the button fills as you hold. On the other screens your pointing finger is a cursor: point at a button or reward card and pinch to choose.
 
 ### Keyboard and mouse
 
@@ -117,7 +117,7 @@ How the game stays forgiving of webcam latency and jitter:
 
 Record the screen plus a small inset of yourself. Good lighting matters more than anything else.
 
-1. **0 to 4 s:** The title screen at dusk in the village. Raise both hands; the "Raise your hands" preview lights up both skeletons.
+1. **0 to 4 s:** The title screen at dusk in the village. Raise both hands; the "Raise your hands" preview lights up both skeletons. On the encounter card, hold up a palm to begin.
 2. **4 to 9 s:** The Straw Effigy. Pinch and release: **Firebolt** arcs from your staff and the "Firebolt" flourish appears.
 3. **9 to 13 s:** The effigy winds up. The ward ring closes; snap your palm up as it turns gold. The golden shield flares: **Perfect Ward**, and a spark strikes back.
 4. **13 to 17 s:** The reward screen. Point at **Frost Lance** and pinch to take it.

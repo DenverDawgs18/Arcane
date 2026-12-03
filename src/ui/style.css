@@ -655,3 +655,10 @@ h2.title.lost { color: #d8c8b8; text-shadow: 0 3px 0 #000, 0 0 24px rgba(176, 32
   .reward-card { min-height: 260px; }
   .hold { bottom: 110px; }
 }
+
+/* open-palm hold fills the button like a progress bar */
+.btn.primary.holding {
+  background: linear-gradient(90deg, #fff6d0 0 var(--hold), transparent var(--hold)), linear-gradient(180deg, #ffe8a8, #e0b450 55%, #a87a2a);
+  box-shadow: 0 0 30px rgba(255, 220, 130, 0.7);
+}
+.card-encounter .note b { color: #6a1a08; }

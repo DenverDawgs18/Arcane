@@ -172,7 +172,7 @@ export class Screens {
         <div class="foe-title">${foe.title}</div>
         <div class="foe-meta">${foe.hp} health${foe.armor ? ` · ${Math.round(foe.armor * 100)}% armour` : ''}${foe.boss ? ' · <b>Boss</b>' : act !== null ? ` · foe ${index + 1} of 2` : ''}</div>
         <button class="btn primary" id="b-go" data-gesture>${foe.boss ? 'Face it' : 'Begin the duel'}</button>
-        <div class="note">${hands ? 'Point and pinch the button, or press Enter.' : 'Click, or press Enter.'}</div>
+        <div class="note">${hands ? '✋ <b>Hold up an open palm</b> to begin, or press Enter.' : 'Click, or press Enter.'}</div>
       </div>`,
     );
     this.on(s, '#b-go', onGo);
@@ -216,7 +216,7 @@ export class Screens {
   }
 
   /** Short interstitial when a new spell is learned: the gesture to practise. */
-  learned(spell: SpellId, level: number, onGo: () => void): void {
+  learned(spell: SpellId, level: number, onGo: () => void, hands: boolean): void {
     const d = SPELLS[spell];
     const s = this.mount(
       'learned',
@@ -228,6 +228,7 @@ export class Screens {
         <div class="foe-title">${d.desc(level)}</div>
         <div class="foe-meta"><b>${d.gesture ? 'Gesture' : 'How'}:</b> ${d.how}</div>
         <button class="btn primary" id="b-go" data-gesture>Onward</button>
+        <div class="note">${hands ? '✋ <b>Hold up an open palm</b> to continue, or press Enter.' : 'Click, or press Enter.'}</div>
       </div>`,
     );
     this.on(s, '#b-go', onGo);

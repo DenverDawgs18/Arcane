@@ -26,6 +26,7 @@ const replayParam = params.get('replay');
 const stageParam = params.has('stage') ? Number(params.get('stage')) : null;
 const TRAINED = 'arcane.trained.v2';
 const RUNS = 'arcane.runs';
+const PALM_GO_TIME = 0.8;
 
 class App {
   settings = loadSettings();
@@ -57,6 +58,9 @@ class App {
   private pendingRewards: Reward[] = [];
   private training = false;
   private lostFor = 0;
+  /** Open-palm hold that starts a duel / dismisses a card (seconds), and whether the palm must drop first. */
+  private palmHold = 0;
+  private palmMustDrop = false;
   private best = loadHighScore();
 
   constructor() {
@@ -138,6 +142,7 @@ class App {
 
   private setState(s: AppState): void {
     this.state = s;
+    this.palmHold = 0;
     this.hud.show(s === 'duel' || s === 'paused');
     this.syncPreviewVisibility();
     this.input.flushEdges();
@@ -374,7 +379,7 @@ class App {
     this.pendingRewards = [];
     if (r.kind === 'learn' || r.kind === 'upgrade') {
       this.setState('learned');
-      this.screens.learned(r.spell, run.player.spells[r.spell]!, () => this.showEncounter());
+      this.screens.learned(r.spell, run.player.spells[r.spell]!, () => this.showEncounter(), !this.keyboardMode);
     } else this.showEncounter();
   }
 
@@ -464,6 +469,7 @@ class App {
 
     const src = this.input.source;
     if (this.preview.visible) this.preview.draw(this.input.lastFrame, this.input.gesture, this.input.recognizer.aimHand, src?.video ?? null, src?.aspect ?? 4 / 3);
+    if (this.state === 'encounter' || this.state === 'learned') this.updatePalmGo(dt);
     if (this.state === 'raise') this.updateRaise(dt);
     if (this.state === 'calibrate') this.updateCalibrate(dt);
     this.debug.update(this.input, d, this.renderer.width, this.renderer.height, dt);
@@ -471,6 +477,26 @@ class App {
     if (this.toastTimer > 0) {
       this.toastTimer -= dt;
       if (this.toastTimer <= 0 && this.toastEl) this.toastEl.style.opacity = '0';
+    }
+  }
+
+  /** On the encounter and "learned" cards, holding up an open palm presses the button. */
+  private updatePalmGo(dt: number): void {
+    const btn = this.screens.root.querySelector<HTMLElement>('#b-go');
+    if (!btn || this.keyboardMode || !this.trackingStarted) return;
+    const palm = this.input.spells.ward;
+    if (!palm) this.palmMustDrop = false;
+    if (palm && !this.palmMustDrop) this.palmHold += dt;
+    else this.palmHold = Math.max(0, this.palmHold - dt * 2);
+    const k = Math.min(1, this.palmHold / PALM_GO_TIME);
+    btn.style.setProperty('--hold', `${(k * 100).toFixed(1)}%`);
+    btn.classList.toggle('holding', k > 0);
+    if (k >= 1) {
+      // The next card needs a fresh raise, so one long hold can't skip through several.
+      this.palmMustDrop = true;
+      this.palmHold = 0;
+      this.audio.blip(1.3);
+      btn.click();
     }
   }
 
