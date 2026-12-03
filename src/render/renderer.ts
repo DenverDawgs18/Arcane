@@ -1,164 +1,265 @@
-// Draws the simulation: syncs pooled views to entities (interpolated), turns game events into
-// particles / shake / flashes, and renders through the post-processing chain.
+// Draws the duel: the act's backdrop, the foe (animated from duel events), spell and attack
+// effects, the ward shield and barrier sigil, through warm bloom + vignette post-processing.
 
 import * as THREE from 'three';
-import type { Game } from '../game/game';
-import type { Enemy, GameEvent } from '../game/types';
+import type { Duel, DuelEvent } from '../game/duel';
+import type { FoeDef } from '../game/foes';
+import { SPELLS, type School, type SpellId } from '../game/spells';
 import type { Quality } from '../settings';
-import { Environment } from './environment';
+import { buildFoe, type FoeRig } from './foeModels';
 import { Particles } from './particles';
 import { PostFX } from './post';
-import {
-  buildBoltView,
-  buildEnemyView,
-  buildOrbView,
-  glowSprite,
-  KIND_COLOR,
-  PALETTE,
-  ViewPool,
-  type BoltView,
-  type EnemyView,
-  type OrbView,
-} from './views';
+import { Scenery, type SceneKind } from './scenery';
 
-const SHIELD_FRAG = /* glsl */ `
-  varying vec2 vUv;
-  uniform float uTime;
-  uniform float uOpacity;
-  uniform vec3 uColor;
-  uniform vec3 uHit; // xy = uv of last hit, z = age (s)
-  uniform float uAspect;
-  // hex grid distance
-  float hex(vec2 p) {
-    p = abs(p);
-    return max(dot(p, normalize(vec2(1.0, 1.7320508))), p.x);
-  }
-  vec4 hexCoords(vec2 uv) {
-    vec2 r = vec2(1.0, 1.7320508);
-    vec2 h = r * 0.5;
-    vec2 a = mod(uv, r) - h;
-    vec2 b = mod(uv - h, r) - h;
-    vec2 gv = dot(a, a) < dot(b, b) ? a : b;
-    return vec4(gv, uv - gv);
-  }
-  void main() {
-    vec2 p = (vUv - 0.5) * vec2(uAspect, 1.0);
-    float r = length(p);
-    vec4 hc = hexCoords(p * 14.0);
-    float edge = smoothstep(0.42, 0.5, hex(hc.xy));
-    float shimmer = 0.5 + 0.5 * sin(uTime * 3.0 + hc.z * 0.7 + hc.w * 1.3);
-    // stronger toward the screen edges so the centre stays readable
-    float rim = smoothstep(0.45, 1.05, r);
-    float ring = smoothstep(0.012, 0.0, abs(r - 0.36)) + smoothstep(0.006, 0.0, abs(r - 0.33)) * 0.6;
-    vec2 hp = (uHit.xy - 0.5) * vec2(uAspect, 1.0);
-    float hd = length(p - hp);
-    float wave = smoothstep(0.05, 0.0, abs(hd - uHit.z * 1.6)) * exp(-uHit.z * 3.0);
-    float a = edge * (0.05 + 0.4 * rim) * (0.6 + 0.4 * shimmer) + ring * 0.35 + wave * 0.7 + rim * 0.04;
-    gl_FragColor = vec4(uColor * a * uOpacity * 1.4, a * uOpacity);
-  }
-`;
+const C = (hex: number) => new THREE.Color(hex);
+export const SCHOOL_COLOR: Record<School, [THREE.Color, THREE.Color]> = {
+  fire: [C(0xff6a1a), C(0xffd27a)],
+  frost: [C(0x6ad7ff), C(0xe8fbff)],
+  storm: [C(0xa8c8ff), C(0xffffff)],
+  ward: [C(0xffc84a), C(0xfff2c0)],
+  life: [C(0x7aff9a), C(0xfff6c0)],
+  nature: [C(0x7aa040), C(0xc8e07a)],
+  wind: [C(0xc8e8e0), C(0xffffff)],
+  blood: [C(0xc8102a), C(0xff6a6a)],
+  star: [C(0xb09aff), C(0xfff0c0)],
+  holy: [C(0xffe08a), C(0xffffff)],
+  mind: [C(0x6a9aff), C(0xd0e0ff)],
+};
+const GOLD = C(0xffc84a);
+const PALE_GOLD = C(0xfff2c0);
+const RED = C(0xff3020);
+const EMBER = C(0xff8a30);
+const CURSE = C(0x9a4aff);
+const CURSE2 = C(0x3aff8a);
+const WHITE = C(0xffffff);
 
-const SHIELD_VERT = /* glsl */ `
-  varying vec2 vUv;
-  void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
-`;
+interface Proj {
+  obj: THREE.Object3D;
+  from: THREE.Vector3;
+  to: THREE.Vector3;
+  t: number;
+  dur: number;
+  arc: number;
+  trail: ((p: THREE.Vector3, dt: number) => void) | null;
+  spin: number;
+}
+
+interface Timer {
+  at: number;
+  fn: () => void;
+}
+
+interface Emitter {
+  until: number;
+  fn: (dt: number) => void;
+}
+
+const easeOut = (k: number) => 1 - (1 - k) * (1 - k);
+const easeIn = (k: number) => k * k;
+const smooth = (k: number) => k * k * (3 - 2 * k);
+const clamp01 = (k: number) => Math.max(0, Math.min(1, k));
+
+function runeTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 512;
+  const g = c.getContext('2d')!;
+  g.translate(256, 256);
+  g.strokeStyle = '#fff';
+  g.fillStyle = '#fff';
+  g.lineWidth = 6;
+  g.beginPath();
+  g.arc(0, 0, 236, 0, Math.PI * 2);
+  g.stroke();
+  g.lineWidth = 3;
+  g.beginPath();
+  g.arc(0, 0, 196, 0, Math.PI * 2);
+  g.stroke();
+  g.beginPath();
+  g.arc(0, 0, 120, 0, Math.PI * 2);
+  g.stroke();
+  // runes between the rings
+  const glyphs = 'ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾᛁᛃᛇᛈᛉᛊᛏᛒᛖᛗᛚᛜᛞᛟ';
+  g.font = 'bold 30px serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  for (let i = 0; i < 24; i++) {
+    const a = (i / 24) * Math.PI * 2;
+    g.save();
+    g.rotate(a);
+    g.fillText(glyphs[i % glyphs.length], 0, -216);
+    g.restore();
+  }
+  // a seven-pointed star
+  g.lineWidth = 4;
+  g.beginPath();
+  for (let i = 0; i <= 7; i++) {
+    const a = ((i * 3) / 7) * Math.PI * 2 - Math.PI / 2;
+    const x = Math.cos(a) * 190, y = Math.sin(a) * 190;
+    if (i === 0) g.moveTo(x, y);
+    else g.lineTo(x, y);
+  }
+  g.stroke();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+function heaterShield(size: number): THREE.ExtrudeGeometry {
+  const s = new THREE.Shape();
+  s.moveTo(-size / 2, size / 2);
+  s.quadraticCurveTo(0, size * 0.6, size / 2, size / 2);
+  s.lineTo(size / 2, 0);
+  s.quadraticCurveTo(size / 2, -size * 0.5, 0, -size * 0.72);
+  s.quadraticCurveTo(-size / 2, -size * 0.5, -size / 2, 0);
+  s.closePath();
+  const geo = new THREE.ExtrudeGeometry(s, { depth: 0.02, bevelEnabled: true, bevelSize: 0.012, bevelThickness: 0.01, bevelSegments: 1 });
+  geo.center();
+  return geo;
+}
 
 export class GameRenderer {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
   readonly post: PostFX;
-  readonly particles = new Particles(7000);
-  readonly env = new Environment();
-  private enemyPools: Record<string, ViewPool<EnemyView>>;
-  private boltPool: ViewPool<BoltView>;
-  private orbPool: ViewPool<OrbView>;
-  private shield: THREE.Mesh;
-  private shieldMat: THREE.ShaderMaterial;
-  private shieldOpacity = 0;
-  private hand: THREE.Sprite;
-  private handFlare = 0;
-  private chargeGlow: THREE.Sprite;
-  private shockRing: THREE.Mesh;
-  private shockT = -1;
-  private trauma = 0;
-  private aberration = 0;
-  private flash = 0;
-  private flashColor = new THREE.Color();
-  private time = 0;
-  private tmpV = new THREE.Vector3();
-  private tmpC = new THREE.Color();
-  private wp = { x: 0, y: 0, z: 0 };
+  readonly particles = new Particles(6000);
+  readonly scenery = new Scenery();
   width = 1;
   height = 1;
   quality: Quality = 'high';
 
+  private rig: FoeRig | null = null;
+  private foeDef: FoeDef | null = null;
+  private camBase = new THREE.Vector3(0, 1.7, 7.5);
+  private camLook = new THREE.Vector3(0, 1.4, 0);
+  private time = 0;
+  private trauma = 0;
+  private flash = 0;
+  private projs: Proj[] = [];
+  private timers: Timer[] = [];
+  private emitters: Emitter[] = [];
+  private bolts: { line: THREE.Line; age: number }[] = [];
+  private tmp = new THREE.Vector3();
+  private tmp2 = new THREE.Vector3();
+
+  // foe animation state
+  private atk = { active: false, start: 0, windup: 0, travel: 0, style: 'melee' as string };
+  private hitAt = -10;
+  private hitPower = 0;
+  private deathAt = -1;
+  private spawnAt = 0;
+  private charge = 0;
+  private stunned = false;
+  private stars: THREE.Group;
+  private guardBubble: THREE.Mesh;
+  private guardOpacity = 0;
+
+  // player side
+  private staff: THREE.Group;
+  private staffGem: THREE.MeshStandardMaterial;
+  private staffGlow = 0;
+  private ward: THREE.Mesh;
+  private wardMat: THREE.MeshStandardMaterial;
+  private wardRim: THREE.Mesh;
+  private wardOpacity = 0;
+  private wardPulse = 0;
+  private sigil: THREE.Mesh;
+  private sigilOpacity = 0;
+  private bark: THREE.Group;
+  private barkOpacity = 0;
+  private defeatAt = -1;
+
   constructor(canvas: HTMLCanvasElement) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', alpha: false });
-    this.renderer.setClearColor(0x04020a, 1);
-    this.camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 500);
-    this.scene.fog = new THREE.FogExp2(0x06031a, 0.0105);
-    this.scene.add(this.env.group);
-    this.scene.add(this.particles.points);
-    this.scene.add(this.camera);
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.2;
+    this.camera = new THREE.PerspectiveCamera(55, 16 / 9, 0.05, 300);
+    this.scene.fog = new THREE.FogExp2(0x000000, 0.04);
+    this.scenery.attach(this.scene);
+    this.scene.add(this.particles.points, this.camera);
 
-    const parent = this.scene;
-    this.enemyPools = {
-      drone: new ViewPool(() => buildEnemyView('drone'), parent),
-      splitter: new ViewPool(() => buildEnemyView('splitter'), parent),
-      caster: new ViewPool(() => buildEnemyView('caster'), parent),
-      tank: new ViewPool(() => buildEnemyView('tank'), parent),
-      boss: new ViewPool(() => buildEnemyView('boss'), parent),
-    };
-    this.boltPool = new ViewPool(buildBoltView, parent);
-    this.orbPool = new ViewPool(buildOrbView, parent);
-    // Prewarm so shader compilation and allocation happen before play.
-    this.enemyPools.drone.prewarm(24);
-    this.enemyPools.splitter.prewarm(4);
-    this.enemyPools.caster.prewarm(4);
-    this.enemyPools.tank.prewarm(3);
-    this.enemyPools.boss.prewarm(1);
-    this.boltPool.prewarm(16);
-    this.orbPool.prewarm(12);
+    // Staff in the bottom-right of view: the focus every spell leaves from.
+    this.staff = new THREE.Group();
+    const wood = new THREE.MeshStandardMaterial({ color: 0x5a3a22, flatShading: true, roughness: 0.8 });
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.02, 0.7, 6), wood);
+    shaft.position.y = -0.35;
+    this.staff.add(shaft);
+    const claw = new THREE.MeshStandardMaterial({ color: 0xb08a3a, metalness: 0.8, roughness: 0.35, flatShading: true });
+    for (let i = 0; i < 3; i++) {
+      const p = new THREE.Mesh(new THREE.ConeGeometry(0.012, 0.09, 4), claw);
+      const a = (i / 3) * Math.PI * 2;
+      p.position.set(Math.cos(a) * 0.03, 0.02, Math.sin(a) * 0.03);
+      p.rotation.set(Math.sin(a) * 0.4, 0, -Math.cos(a) * 0.4);
+      this.staff.add(p);
+    }
+    this.staffGem = new THREE.MeshStandardMaterial({ color: 0xaad8ff, emissive: 0x4aa8ff, emissiveIntensity: 0.5, flatShading: true, roughness: 0.2 });
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.025, 0), this.staffGem);
+    gem.position.y = 0.04;
+    this.staff.add(gem);
+    this.staff.position.set(0.5, -0.3, -1.05);
+    this.staff.rotation.set(-0.15, 0, -0.22);
+    this.camera.add(this.staff);
+    const fill = new THREE.PointLight(0xffd0a0, 0.6, 3);
+    fill.position.set(0, 0, 0.2);
+    this.camera.add(fill);
 
-    // Shield: a hex-grid barrier glued to the camera.
-    this.shieldMat = new THREE.ShaderMaterial({
-      vertexShader: SHIELD_VERT,
-      fragmentShader: SHIELD_FRAG,
-      uniforms: {
-        uTime: { value: 0 },
-        uOpacity: { value: 0 },
-        uColor: { value: PALETTE.cyan.clone() },
-        uHit: { value: new THREE.Vector3(0.5, 0.5, 10) },
-        uAspect: { value: 16 / 9 },
-      },
-      transparent: true,
-      depthWrite: false,
-      depthTest: false,
-      blending: THREE.AdditiveBlending,
+    // Ward: a golden heater shield conjured in front of your off hand.
+    this.wardMat = new THREE.MeshStandardMaterial({
+      color: 0xffd27a, emissive: 0xffa020, emissiveIntensity: 0.3, metalness: 0.7, roughness: 0.35, transparent: true, opacity: 0, flatShading: true, depthWrite: false,
     });
-    this.shield = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.shieldMat);
-    this.shield.position.z = -1.2;
-    this.shield.renderOrder = 10;
-    this.camera.add(this.shield);
-
-    // The casting hand: a glowing focus where bolts are born.
-    this.hand = glowSprite(PALETTE.cyan, 0.9, 0.6);
-    this.hand.position.set(0.95, -0.85, -1.0);
-    this.hand.renderOrder = 11;
-    this.scene.add(this.hand);
-    this.chargeGlow = glowSprite(PALETTE.magenta, 0.01, 1);
-    this.chargeGlow.position.set(0, -0.6, -1.4);
-    this.scene.add(this.chargeGlow);
-
-    this.shockRing = new THREE.Mesh(
-      new THREE.TorusGeometry(1, 0.08, 8, 96),
-      new THREE.MeshBasicMaterial({ color: PALETTE.white, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }),
+    this.ward = new THREE.Mesh(heaterShield(0.36), this.wardMat);
+    this.ward.position.set(-0.3, -0.14, -0.95);
+    this.ward.renderOrder = 20;
+    this.wardRim = new THREE.Mesh(
+      new THREE.RingGeometry(0.22, 0.235, 48),
+      new THREE.MeshBasicMaterial({ color: 0xfff2c0, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }),
     );
-    this.shockRing.visible = false;
-    this.scene.add(this.shockRing);
+    this.ward.add(this.wardRim);
+    const cross = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.22, 0.01), new THREE.MeshBasicMaterial({ color: 0xfff6d8, transparent: true, opacity: 0, depthWrite: false }));
+    cross.position.z = 0.02;
+    const cross2 = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.035, 0.01), cross.material);
+    cross2.position.set(0, 0.04, 0.02);
+    this.ward.add(cross, cross2);
+    this.camera.add(this.ward);
+
+    // Barrier sigil: a rune circle hanging in the air before you.
+    this.sigil = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.05, 1.05),
+      new THREE.MeshBasicMaterial({ map: runeTexture(), color: 0xffc84a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+    );
+    this.sigil.position.set(0, -0.6, -1.75);
+    this.sigil.rotation.x = -1.15;
+    this.camera.add(this.sigil);
+
+    // Ironbark: bark plates around the view edges.
+    this.bark = new THREE.Group();
+    const barkM = new THREE.MeshStandardMaterial({ color: 0x5a4020, flatShading: true, roughness: 1, transparent: true, opacity: 0 });
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      const p = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.45, 4), barkM);
+      p.position.set(Math.cos(a) * 0.62, Math.sin(a) * 0.38, -0.9);
+      p.rotation.z = a - Math.PI / 2;
+      this.bark.add(p);
+    }
+    this.camera.add(this.bark);
+
+    // Foe guard bubble and stun stars.
+    this.guardBubble = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(1, 1),
+      new THREE.MeshStandardMaterial({ color: 0x8ab0d8, emissive: 0x2a5a8a, emissiveIntensity: 0.6, transparent: true, opacity: 0, flatShading: true, depthWrite: false, metalness: 0.5, roughness: 0.3 }),
+    );
+    this.scene.add(this.guardBubble);
+    this.stars = new THREE.Group();
+    for (let i = 0; i < 4; i++) {
+      const s = new THREE.Mesh(new THREE.OctahedronGeometry(0.07, 0), new THREE.MeshBasicMaterial({ color: 0xfff0a0 }));
+      this.stars.add(s);
+    }
+    this.stars.visible = false;
+    this.scene.add(this.stars);
 
     this.post = new PostFX(this.renderer, this.scene, this.camera);
+    this.setScene('village');
   }
 
   setQuality(q: Quality): void {
@@ -167,6 +268,7 @@ export class GameRenderer {
     this.renderer.setPixelRatio(q === 'high' ? Math.min(dpr, 1.5) : q === 'medium' ? Math.min(dpr, 1.0) : 0.75);
     this.post.setQuality(q);
     this.particles.density = q === 'low' ? 0.5 : q === 'medium' ? 0.75 : 1;
+    this.scenery.setQuality(q);
     this.resize(this.width, this.height);
   }
 
@@ -179,343 +281,662 @@ export class GameRenderer {
     const pr = this.renderer.getPixelRatio();
     this.post.setSize(w * pr, h * pr);
     this.particles.setViewportHeight(h * pr);
-    // Size the shield plane to cover the view at its depth.
-    const hh = 2 * Math.tan((this.camera.fov * Math.PI) / 360) * 1.2;
-    this.shield.scale.set(hh * this.camera.aspect, hh, 1);
-    this.shieldMat.uniforms.uAspect.value = this.camera.aspect;
   }
 
-  /** World → CSS pixel coordinates. Returns false if behind the camera. */
-  project(x: number, y: number, z: number, out: { x: number; y: number }): boolean {
-    const v = this.tmpV.set(x, y, z).project(this.camera);
-    out.x = (v.x * 0.5 + 0.5) * this.width;
-    out.y = (-v.y * 0.5 + 0.5) * this.height;
-    return v.z < 1;
+  setScene(kind: SceneKind): void {
+    if (this.scenery.kind === kind && this.scenery.group.children.length) return;
+    this.scenery.build(kind);
+    const fog = this.scene.fog as THREE.FogExp2;
+    fog.color.copy(this.scenery.fogColor);
+    fog.density = this.scenery.fogDensity;
+    this.renderer.setClearColor(this.scenery.fogColor);
+  }
+
+  /** Place a new foe (or none). */
+  setFoe(def: FoeDef | null): void {
+    if (this.rig) this.scene.remove(this.rig.group);
+    this.rig = null;
+    this.foeDef = def;
+    this.atk.active = false;
+    this.deathAt = -1;
+    this.defeatAt = -1;
+    this.charge = 0;
+    this.stunned = false;
+    this.hitAt = -10;
+    this.projs.forEach((p) => this.scene.remove(p.obj));
+    this.projs = [];
+    this.timers = [];
+    this.emitters = [];
+    this.particles.clear();
+    if (!def) return;
+    this.rig = buildFoe(def.model);
+    this.scene.add(this.rig.group);
+    this.spawnAt = this.time;
+    const top = this.rig.top;
+    const big = Math.max(0, top - 3);
+    this.camBase.set(0, 1.25 + top * 0.22, 5.2 + top * 0.9 + big * 1.6);
+    this.camLook.set(0, top * 0.5 + big * 0.25, 0);
+  }
+
+  /** World → CSS pixels. */
+  project(v: THREE.Vector3, out: { x: number; y: number }): boolean {
+    const p = this.tmp.copy(v).project(this.camera);
+    out.x = (p.x * 0.5 + 0.5) * this.width;
+    out.y = (-p.y * 0.5 + 0.5) * this.height;
+    return p.z < 1;
+  }
+
+  /** Screen position of the foe's chest / head-top for numbers and the nameplate. */
+  foeScreen(which: 'chest' | 'top', out: { x: number; y: number }): boolean {
+    if (!this.rig) return false;
+    const g = this.rig.group;
+    this.tmp2.set(g.position.x, g.position.y + (which === 'chest' ? this.rig.chest : this.rig.top + 0.25), g.position.z);
+    return this.project(this.tmp2, out);
+  }
+
+  private foeChest(out = new THREE.Vector3()): THREE.Vector3 {
+    if (!this.rig) return out.set(0, 1.2, 0);
+    const g = this.rig.group;
+    return out.set(g.position.x, g.position.y + this.rig.chest, g.position.z + 0.2);
+  }
+
+  private foeMouth(out = new THREE.Vector3()): THREE.Vector3 {
+    if (!this.rig) return out.set(0, 1.4, 0);
+    return out.copy(this.rig.mouth).applyMatrix4(this.rig.group.matrixWorld);
+  }
+
+  private staffTip(out = new THREE.Vector3()): THREE.Vector3 {
+    this.camera.updateMatrixWorld();
+    return out.set(0, 0.06, 0).applyMatrix4(this.staff.matrixWorld);
+  }
+
+  /** The point foe attacks aim at: just in front of the ward. */
+  private playerPoint(out = new THREE.Vector3()): THREE.Vector3 {
+    this.camera.updateMatrixWorld();
+    return out.set(-0.1, -0.12, -0.9).applyMatrix4(this.camera.matrixWorld);
   }
 
   addTrauma(t: number): void {
     this.trauma = Math.min(1, this.trauma + t);
   }
 
+  private later(delay: number, fn: () => void): void {
+    this.timers.push({ at: this.time + delay, fn });
+  }
+
+  private emitFor(dur: number, fn: (dt: number) => void): void {
+    this.emitters.push({ until: this.time + dur, fn });
+  }
+
+  private flashScreen(color: THREE.Color, amount: number): void {
+    this.post.u.uFlashColor.value.copy(color);
+    this.flash = Math.max(this.flash, amount);
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Events
   // -------------------------------------------------------------------------------------------
 
-  handleEvents(events: GameEvent[]): void {
-    const P = this.particles;
+  handleEvents(events: DuelEvent[], duel: Duel): void {
     for (const ev of events) {
       switch (ev.type) {
-        case 'fire':
-          this.handFlare = ev.charged ? 1.6 : 1;
-          P.emit({ count: ev.charged ? 40 : 14, x: ev.x, y: ev.y, z: ev.z - 0.3, color: ev.charged ? PALETTE.magenta : PALETTE.cyan, color2: PALETTE.white, speed: ev.charged ? 7 : 4, size: 0.12, life: 0.35, drag: 5, dir: { x: 0, y: 0, z: -1 }, spread: 0.6 });
-          if (ev.charged) this.addTrauma(0.25 * ev.power);
+        case 'cast':
+          this.castSpell(ev.spell, ev.level, ev.flight);
           break;
-        case 'hit': {
-          const c = ev.weak ? PALETTE.gold : KIND_COLOR[ev.kind];
-          P.emit({ count: ev.charged ? 30 : 14, x: ev.x, y: ev.y, z: ev.z, color: c, color2: PALETTE.white, speed: 9, size: 0.35, life: 0.4, drag: 4 });
-          this.addTrauma(ev.weak ? 0.18 : 0.06);
+        case 'spellImpact':
+          this.spellImpact(ev.spell, ev.damage + ev.absorbed);
           break;
-        }
-        case 'kill': {
-          const c = KIND_COLOR[ev.kind];
-          const big = ev.kind === 'boss' ? 4 : ev.radius;
-          P.emit({ count: 30 + big * 22, x: ev.x, y: ev.y, z: ev.z, color: c, color2: PALETTE.white, speed: 10 + big * 5, size: 0.38 + big * 0.12, life: 0.75, drag: 2.5, radius: big * 0.3 });
-          P.emit({ count: 6 + big * 3, x: ev.x, y: ev.y, z: ev.z, color: PALETTE.white, speed: 3, size: 0.9 + big * 0.3, life: 0.22, drag: 6 });
-          // Rune sparks that linger and fall.
-          P.emit({ count: 12 + big * 8, x: ev.x, y: ev.y, z: ev.z, color: c, speed: 6, size: 0.25, life: 1.4, drag: 1.2, gravity: 6, shrink: false });
-          this.addTrauma(Math.min(0.5, 0.12 + big * 0.06));
-          this.aberration = Math.max(this.aberration, ev.kind === 'tank' || ev.kind === 'boss' ? 0.02 : 0.006);
-          this.env.pulse = Math.min(1, this.env.pulse + 0.25);
+        case 'telegraph':
+          this.telegraph(ev.move.kind === 'attack' ? ev.move.style : 'curse', ev.windup, ev.travel, ev.curse);
+          break;
+        case 'impact':
+          this.impact(ev.result, ev.damage, ev.riposte + ev.thorns, !!ev.curse);
+          break;
+        case 'foeGuard':
+          this.guardOpacity = 1;
+          this.particles.emit({ count: 30, ...this.foeChest(), color: C(0x8ab0d8), color2: WHITE, speed: 3, size: 0.12, life: 0.6, drag: 3, radius: 0.8 });
+          break;
+        case 'foeHeal': {
+          const p = this.foeChest();
+          this.emitFor(0.8, () => this.particles.emit({ count: 3, x: p.x, y: p.y - 0.6, z: p.z, color: CURSE2, color2: PALE_GOLD, speed: 1.2, size: 0.12, life: 1, gravity: -2, radius: 0.6, dir: { x: 0, y: 1, z: 0 }, spread: 0.4 }));
           break;
         }
-        case 'deflect':
-          P.emit({ count: 10, x: ev.x, y: ev.y, z: ev.z, color: PALETTE.white, color2: PALETTE.gold, speed: 12, size: 0.18, life: 0.25, drag: 5 });
+        case 'foeCharge':
+          this.addTrauma(0.15);
           break;
-        case 'armorBreak':
-          P.emit({ count: 50, x: ev.x, y: ev.y, z: ev.z, color: PALETTE.gold, color2: PALETTE.amber, speed: 14, size: 0.4, life: 0.9, drag: 2, gravity: 8, radius: 1.2 });
-          this.addTrauma(0.3);
-          this.aberration = Math.max(this.aberration, 0.015);
-          break;
-        case 'orbShot':
-          P.emit({ count: 20, x: ev.x, y: ev.y, z: ev.z, color: PALETTE.red, color2: PALETTE.amber, speed: 8, size: 0.35, life: 0.45, drag: 4 });
-          break;
-        case 'enemyTelegraph':
-          P.emit({ count: 10, x: ev.x, y: ev.y, z: ev.z + 1.2, color: PALETTE.magenta, speed: 2, size: 0.4, life: 0.6, drag: 1 });
-          break;
-        case 'enemyFire':
-          P.emit({ count: ev.big ? 14 : 8, x: ev.x, y: ev.y, z: ev.z, color: PALETTE.red, color2: PALETTE.magenta, speed: 4, size: 0.5, life: 0.4, drag: 3 });
-          break;
-        case 'block': {
-          // Ripple on the shield where the projectile struck.
-          const s = { x: 0, y: 0 };
-          this.project(ev.x, ev.y, -6, s);
-          this.shieldMat.uniforms.uHit.value.set(s.x / this.width, 1 - s.y / this.height, 0);
-          P.emit({ count: ev.big ? 10 : 16, x: ev.x * 0.6, y: ev.y * 0.6, z: -3.2, color: PALETTE.cyan, color2: PALETTE.white, speed: 5, size: 0.12, life: 0.5, drag: 3, dir: { x: 0, y: 0, z: -1 }, spread: 0.8 });
-          this.addTrauma(ev.big ? 0.2 : 0.1);
+        case 'interrupt': {
+          const p = this.foeChest();
+          this.particles.emit({ count: 40, x: p.x, y: p.y + 0.5, z: p.z, color: C(0xfff0a0), color2: WHITE, speed: 6, size: 0.15, life: 0.5, drag: 3 });
+          this.charge = 0;
           break;
         }
-        case 'playerHit':
-          this.flash = 0.9;
-          this.flashColor.set(1, 0.08, 0.15);
+        case 'burnTick':
+          if (ev.who === 'foe') {
+            const p = this.foeChest();
+            this.particles.emit({ count: 26, x: p.x, y: p.y - 0.3, z: p.z, color: EMBER, color2: C(0xffd27a), speed: 2, size: 0.2, life: 0.7, gravity: -4, radius: 0.5 });
+            this.foeHit(0.3);
+          } else {
+            this.flashScreen(EMBER, 0.2);
+            this.addTrauma(0.15);
+            const p = this.playerPoint();
+            this.particles.emit({ count: 20, x: p.x, y: p.y - 0.4, z: p.z, color: EMBER, color2: C(0xffd27a), speed: 1.5, size: 0.06, life: 0.6, gravity: -3, radius: 0.4 });
+          }
+          break;
+        case 'victory':
+          this.deathAt = this.time;
+          this.later(0.3, () => {
+            const p = this.foeChest();
+            this.particles.emit({ count: 90, x: p.x, y: p.y, z: p.z, color: GOLD, color2: PALE_GOLD, speed: 4, size: 0.16, life: 1.6, drag: 1.5, gravity: -1, radius: 0.6 });
+          });
+          break;
+        case 'defeat':
+          this.defeatAt = this.time;
+          this.flashScreen(RED, 0.45);
           this.addTrauma(0.6);
-          this.aberration = Math.max(this.aberration, 0.03);
-          break;
-        case 'shockwave':
-          this.shockT = 0;
-          this.shockRing.visible = true;
-          this.flash = 0.8;
-          this.flashColor.set(0.75, 0.6, 1);
-          this.aberration = 0.05;
-          this.addTrauma(0.7);
-          this.env.pulse = 1;
-          for (let i = 0; i < 3; i++)
-            P.emit({ count: 70, x: 0, y: 0, z: -4 - i * 3, color: PALETTE.violet, color2: PALETTE.cyan, speed: 30, size: 0.35, life: 1.0, drag: 1.5, dir: { x: 0, y: 0, z: -1 }, spread: 0.85 });
-          break;
-        case 'bossDefeated':
-          for (let i = 0; i < 4; i++)
-            P.emit({ count: 160, x: ev.x, y: ev.y, z: ev.z, color: i % 2 ? PALETTE.magenta : PALETTE.gold, color2: PALETTE.white, speed: 22 + i * 6, size: 1, life: 1.6, drag: 1.2, radius: 3 });
-          this.flash = 0.7;
-          this.flashColor.set(1, 0.8, 1);
-          this.aberration = 0.06;
-          this.addTrauma(1);
-          break;
-        case 'bossIntro':
-          this.addTrauma(0.3);
-          this.env.pulse = 1;
-          break;
-        case 'gameOver':
-          this.flash = 1;
-          this.flashColor.set(1, 0.05, 0.1);
-          this.aberration = 0.05;
-          this.addTrauma(0.8);
           break;
         default:
           break;
       }
     }
+    this.stunned = duel.foe.stunned;
+  }
+
+  private foeHit(power: number): void {
+    this.hitAt = this.time;
+    this.hitPower = Math.max(power, 0.2);
+  }
+
+  private launch(obj: THREE.Object3D, from: THREE.Vector3, to: THREE.Vector3, dur: number, arc: number, trail: Proj['trail'], spin = 0): void {
+    obj.position.copy(from);
+    this.scene.add(obj);
+    this.projs.push({ obj, from: from.clone(), to: to.clone(), t: 0, dur, arc, trail, spin });
+  }
+
+  private orb(color: THREE.Color, r: number, shape: 'ball' | 'shard' | 'rock' = 'ball'): THREE.Mesh {
+    const geo = shape === 'shard' ? new THREE.ConeGeometry(r * 0.5, r * 3.2, 5) : shape === 'rock' ? new THREE.DodecahedronGeometry(r, 0) : new THREE.IcosahedronGeometry(r, 1);
+    if (shape === 'shard') geo.rotateX(-Math.PI / 2);
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color }));
+    const halo = new THREE.Mesh(new THREE.IcosahedronGeometry(r * 1.8, 1), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.25, blending: THREE.AdditiveBlending, depthWrite: false }));
+    m.add(halo);
+    return m;
+  }
+
+  private castSpell(spell: SpellId, level: number, flight: number): void {
+    const def = SPELLS[spell];
+    const [c1, c2] = SCHOOL_COLOR[def.school];
+    this.staffGlow = 1;
+    this.staffGem.emissive.copy(c1);
+    const from = this.staffTip();
+    const to = this.foeChest();
+    const P = this.particles;
+    const big = 1 + (level - 1) * 0.25;
+    P.emit({ count: 16, ...from, color: c1, color2: c2, speed: 1.5, size: 0.05, life: 0.35, drag: 4 });
+    switch (spell) {
+      case 'firebolt':
+        this.launch(this.orb(c2, 0.09 * big), from, to, flight, 0.4, (p) => P.emit({ count: 3, ...p, color: c1, color2: c2, speed: 0.6, size: 0.18 * big, life: 0.35, drag: 2, radius: 0.05 }));
+        break;
+      case 'flameWave':
+        this.emitFor(flight, () => {
+          for (let i = 0; i < 4; i++) {
+            const x = (Math.random() - 0.5) * 3.6;
+            P.emit({ count: 2, x: from.x + x * 0.3, y: from.y - 0.2, z: from.z - 0.2, color: c1, color2: c2, speed: Math.abs(to.z - from.z) / 0.7, size: 0.35, life: 0.7, drag: 0.2, dir: { x: x * 0.08, y: 0.05, z: -1 }, spread: 0.12, gravity: -1 });
+          }
+        });
+        break;
+      case 'frostLance':
+        this.launch(this.orb(c2, 0.06 * big, 'shard'), from, to, flight, 0, (p) => P.emit({ count: 2, ...p, color: c1, color2: c2, speed: 0.4, size: 0.08, life: 0.5, drag: 1, gravity: 2 }));
+        break;
+      case 'thunder': {
+        // Clouds gather above the foe, then the bolt lands at impact time.
+        const sky = this.tmp2.copy(to).setY(to.y + 6);
+        P.emit({ count: 40, x: sky.x, y: sky.y, z: sky.z, color: C(0x5a6a8a), color2: c1, speed: 1.5, size: 0.8, life: flight + 0.4, drag: 2, radius: 1.5, shrink: false });
+        this.later(flight - 0.02, () => this.lightning(to, 6, c2));
+        break;
+      }
+      case 'sigil':
+        this.sigilOpacity = 0.01;
+        break;
+      case 'mend': {
+        const p = this.playerPoint();
+        this.emitFor(flight, () => P.emit({ count: 4, x: p.x, y: p.y - 0.5, z: p.z - 0.4, color: c1, color2: c2, speed: 1, size: 0.08, life: 1, gravity: -2.5, radius: 0.8, dir: { x: 0, y: 1, z: 0 }, spread: 0.3 }));
+        break;
+      }
+      case 'ironbark':
+        this.barkOpacity = 0.01;
+        break;
+      case 'gale':
+        this.emitFor(flight, () => {
+          for (let i = 0; i < 3; i++) {
+            P.emit({ count: 2, x: from.x - 0.4 + Math.random() * 0.8 - 0.4, y: from.y + Math.random() * 0.5 - 0.1, z: from.z - 0.3, color: c1, color2: c2, speed: 14, size: 0.08, life: 0.5, drag: 0.5, dir: { x: 0, y: 0.03, z: -1 }, spread: 0.08 });
+          }
+        });
+        break;
+      case 'leech':
+        this.emitFor(flight, () => {
+          const f = this.foeChest(), p = this.playerPoint();
+          const d = this.tmp2.copy(p).sub(f);
+          const L = d.length();
+          d.normalize();
+          P.emit({ count: 4, x: f.x, y: f.y, z: f.z, color: c1, color2: c2, speed: L / 0.55, size: 0.12, life: 0.55, drag: 0, dir: { x: d.x, y: d.y, z: d.z }, spread: 0.06, radius: 0.15 });
+        });
+        break;
+      case 'starfall':
+        for (let i = 0; i < 6; i++) {
+          const delay = (flight * i) / 7;
+          this.later(delay, () => {
+            const target = this.foeChest().add(new THREE.Vector3((Math.random() - 0.5) * 1.6, -0.3 + Math.random() * 0.8, (Math.random() - 0.5) * 0.8));
+            const start = target.clone().add(new THREE.Vector3(-3 + Math.random() * 6, 9, -3));
+            this.launch(this.orb(c2, 0.14, 'rock'), start, target, flight - delay + 0.02, 0, (p) => P.emit({ count: 3, ...p, color: c1, color2: c2, speed: 0.5, size: 0.3, life: 0.5, drag: 2 }), 6);
+          });
+        }
+        break;
+      case 'meditate': {
+        const tip = from;
+        this.emitFor(flight, () => {
+          const a = Math.random() * Math.PI * 2;
+          P.emit({ count: 2, x: tip.x + Math.cos(a) * 0.4, y: tip.y + Math.sin(a) * 0.4, z: tip.z, color: c1, color2: c2, speed: 0.8, size: 0.05, life: 0.4, drag: 0, dir: { x: -Math.cos(a), y: -Math.sin(a), z: 0 }, spread: 0.1 });
+        });
+        break;
+      }
+      case 'holyWard':
+        break;
+    }
+  }
+
+  private lightning(to: THREE.Vector3, height: number, color: THREE.Color): void {
+    const pts: THREE.Vector3[] = [];
+    const n = 14;
+    for (let i = 0; i <= n; i++) {
+      const k = i / n;
+      const jitter = i === 0 || i === n ? 0 : 0.45;
+      pts.push(new THREE.Vector3(to.x + (Math.random() - 0.5) * jitter, to.y + height * (1 - k), to.z + (Math.random() - 0.5) * jitter));
+    }
+    for (let w = 0; w < 2; w++) {
+      const line = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(w ? pts.map((p) => p.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.15, 0, 0))) : pts),
+        new THREE.LineBasicMaterial({ color: w ? color : WHITE, transparent: true, blending: THREE.AdditiveBlending }),
+      );
+      this.scene.add(line);
+      this.bolts.push({ line, age: 0 });
+    }
+    this.flashScreen(C(0xd8e4ff), 0.35);
+    this.addTrauma(0.35);
+  }
+
+  private spellImpact(spell: SpellId, dealt: number): void {
+    const def = SPELLS[spell];
+    const [c1, c2] = SCHOOL_COLOR[def.school];
+    const P = this.particles;
+    const p = this.foeChest();
+    if (def.damage) {
+      const big = Math.min(1.6, 0.6 + dealt / 14);
+      P.emit({ count: Math.round(40 * big), x: p.x, y: p.y, z: p.z, color: c1, color2: c2, speed: 5 * big, size: 0.22, life: 0.6, drag: 3 });
+      P.emit({ count: 6, x: p.x, y: p.y, z: p.z, color: WHITE, speed: 1, size: 0.9 * big, life: 0.18, drag: 6 });
+      this.foeHit(big);
+      this.addTrauma(0.08 + dealt / 80);
+      if (spell === 'frostLance') P.emit({ count: 24, x: p.x, y: p.y, z: p.z, color: c1, color2: WHITE, speed: 3, size: 0.1, life: 1.2, gravity: 5, drag: 1 });
+      if (spell === 'flameWave') {
+        for (let i = 0; i < 3; i++) this.later(i * 0.12, () => P.emit({ count: 20, x: p.x, y: p.y - 0.5, z: p.z, color: c1, color2: c2, speed: 2, size: 0.3, life: 0.8, gravity: -4, radius: 0.7 }));
+      }
+      if (spell === 'leech') this.flashScreen(c1, 0.25);
+      if (spell === 'starfall') this.flashScreen(c2, 0.5);
+    }
+    if (spell === 'sigil') {
+      this.sigilOpacity = 1;
+      this.flashScreen(GOLD, 0.25);
+    }
+    if (spell === 'mend') this.flashScreen(c1, 0.3);
+    if (spell === 'ironbark') {
+      this.barkOpacity = 1;
+      this.addTrauma(0.1);
+    }
+    if (spell === 'meditate') {
+      const tip = this.staffTip();
+      P.emit({ count: 30, ...tip, color: c1, color2: c2, speed: 2, size: 0.05, life: 0.6, drag: 3 });
+      this.flashScreen(c1, 0.15);
+    }
+  }
+
+  private telegraph(style: string, windup: number, travel: number, curse: boolean): void {
+    this.atk = { active: true, start: this.time, windup, travel, style };
+    const P = this.particles;
+    if (style === 'bolt' || curse) {
+      this.later(windup, () => {
+        const from = this.foeMouth();
+        const to = this.playerPoint();
+        const color = curse ? CURSE : this.boltColor();
+        const color2 = curse ? CURSE2 : WHITE;
+        const orb = this.orb(color, curse ? 0.13 : 0.1);
+        this.launch(orb, from, to, travel, curse ? 0.8 : 0.3, (p) => P.emit({ count: curse ? 3 : 2, ...p, color, color2, speed: 0.5, size: curse ? 0.2 : 0.14, life: 0.4, drag: 2, radius: 0.05 }), curse ? 3 : 0);
+      });
+      // gathering motes during the wind-up
+      this.emitFor(windup, () => {
+        const m = this.foeMouth();
+        const a = Math.random() * Math.PI * 2;
+        P.emit({ count: 1, x: m.x + Math.cos(a) * 0.5, y: m.y + Math.sin(a) * 0.5, z: m.z, color: curse ? CURSE : this.boltColor(), speed: 1.2, size: 0.08, life: 0.4, dir: { x: -Math.cos(a), y: -Math.sin(a), z: 0 }, spread: 0.1, drag: 0 });
+      });
+    } else if (style === 'breath') {
+      this.later(windup, () =>
+        this.emitFor(travel, () => {
+          const m = this.foeMouth();
+          const p = this.playerPoint();
+          const d = this.tmp2.copy(p).sub(m);
+          const L = d.length();
+          d.normalize();
+          P.emit({ count: 8, x: m.x, y: m.y, z: m.z, color: EMBER, color2: C(0xffe08a), speed: L / 0.6, size: 0.4, life: 0.6, drag: 0.3, dir: { x: d.x, y: d.y, z: d.z }, spread: 0.12 });
+        }),
+      );
+    }
+  }
+
+  private boltColor(): THREE.Color {
+    switch (this.foeDef?.model) {
+      case 'hag':
+        return C(0x8aff4a);
+      case 'wraith':
+        return C(0x8ad8ff);
+      case 'lich':
+        return C(0x9a6aff);
+      case 'paladin':
+        return C(0xff4a2a);
+      case 'sorcerer':
+        return C(0xff8a30);
+      default:
+        return C(0xd8d0c0);
+    }
+  }
+
+  private impact(result: 'hit' | 'ward' | 'perfect', damage: number, strikeBack: number, curse: boolean): void {
+    const P = this.particles;
+    this.camera.updateMatrixWorld();
+    const wardPos = new THREE.Vector3().setFromMatrixPosition(this.ward.matrixWorld);
+    if (curse) {
+      if (result === 'perfect') {
+        this.wardPulse = 1;
+        P.emit({ count: 40, ...wardPos, color: PALE_GOLD, color2: WHITE, speed: 3, size: 0.06, life: 0.5, drag: 3 });
+        this.flashScreen(PALE_GOLD, 0.3);
+      } else {
+        this.flashScreen(CURSE, 0.3);
+        this.addTrauma(0.15);
+      }
+      return;
+    }
+    if (result === 'perfect') {
+      this.wardPulse = 1;
+      this.flashScreen(GOLD, 0.3);
+      this.addTrauma(0.2);
+      P.emit({ count: 60, ...wardPos, color: GOLD, color2: WHITE, speed: 3.5, size: 0.05, life: 0.5, drag: 3 });
+      if (strikeBack > 0) {
+        const to = this.foeChest();
+        this.launch(this.orb(PALE_GOLD, 0.07), wardPos, to, 0.25, 0.1, (p) => P.emit({ count: 3, ...p, color: GOLD, color2: WHITE, speed: 0.3, size: 0.12, life: 0.25 }));
+        this.later(0.25, () => {
+          this.foeHit(0.8);
+          P.emit({ count: 30, ...to, color: GOLD, color2: WHITE, speed: 4, size: 0.16, life: 0.45, drag: 3 });
+        });
+      }
+    } else if (result === 'ward') {
+      this.wardPulse = 0.6;
+      this.flashScreen(GOLD, 0.15);
+      this.addTrauma(0.25 + damage / 40);
+      P.emit({ count: 26, ...wardPos, color: GOLD, color2: EMBER, speed: 2.5, size: 0.04, life: 0.4, drag: 3 });
+      if (damage > 0) this.flashScreen(RED, 0.1);
+    } else {
+      this.flashScreen(RED, Math.min(0.45, 0.15 + damage / 50));
+      this.addTrauma(0.35 + damage / 30);
+    }
+    if (strikeBack > 0 && result !== 'perfect') this.foeHit(0.5);
   }
 
   // -------------------------------------------------------------------------------------------
+  // Per-frame
+  // -------------------------------------------------------------------------------------------
 
-  private syncEnemy(e: Enemy, a: number, t: number): void {
-    let v = e.view as EnemyView | null;
-    if (v && e.viewKind !== e.kind) {
-      this.enemyPools[v.kind].release(v);
-      v = null;
-    }
-    if (!v) {
-      v = this.enemyPools[e.kind].acquire();
-      e.view = v;
-      e.viewKind = e.kind;
-    }
-    const x = e.px + (e.x - e.px) * a;
-    const y = e.py + (e.y - e.py) * a;
-    const z = e.pz + (e.z - e.pz) * a;
-    v.root.position.set(x, y, z);
-    const appear = 1 - e.spawnIn / 0.35;
-    v.root.scale.setScalar(Math.max(0.01, appear));
-    v.spin.rotation.set(e.rot * 0.7, e.rot, e.rot * 0.3);
-
-    // White hit flash
-    const f = e.flash;
-    for (const tm of v.tint) tm.mat.color.copy(tm.base).lerp(PALETTE.white, f);
-    v.glow.material.opacity = (e.kind === 'boss' ? 0.14 : 0.28) + f * 0.55;
-
-    if (e.kind === 'drone') {
-      v.extra.ring.rotation.set(Math.PI / 2 + Math.sin(t * 3 + e.phase) * 0.4, e.rot * 2, 0);
-    } else if (e.kind === 'caster') {
-      v.extra.rune.rotation.z = t * 1.2 + e.phase;
-      const ch = v.extra.charge as THREE.Sprite;
-      ch.scale.setScalar(0.1 + e.telegraph * 3.2 + Math.sin(t * 30) * e.telegraph * 0.3);
-      ch.material.opacity = e.telegraph;
-      v.spin.rotation.set(0, 0, e.rot);
-    } else if (e.kind === 'tank') {
-      v.extra.shell.visible = e.armor > 0;
-      v.extra.shell.rotation.set(-e.rot * 0.4, e.rot * 0.3, 0);
-    } else if (e.kind === 'boss') {
-      const ringA = v.extra.ringA as THREE.Mesh, ringB = v.extra.ringB as THREE.Mesh;
-      ringA.rotation.set(Math.sin(t * 0.3) * 0.3, Math.cos(t * 0.27) * 0.3, e.rot);
-      ringB.rotation.set(Math.cos(t * 0.21) * 0.6, Math.sin(t * 0.33) * 0.5, -e.rot * 1.3);
-      v.extra.rune.rotation.z = -e.rot * 0.5;
-      const tele = e.telegraph;
-      const rm = (v.extra.rune as THREE.LineSegments).material as THREE.LineBasicMaterial;
-      rm.color.copy(PALETTE.magenta).lerp(PALETTE.red, tele);
-      rm.opacity = 0.4 + tele * 0.6 * (0.6 + 0.4 * Math.sin(t * 25));
-      (ringB.material as THREE.MeshBasicMaterial).color.copy(PALETTE.cyan).lerp(PALETTE.red, tele);
-      const dying = e.bossState === 'dying';
-      if (dying) v.root.scale.setScalar(Math.max(0.01, 1 - e.bossTime / 1.6));
-      for (let i = 0; i < 3; i++) {
-        const w = v.extra['weak' + i];
-        // same formula as Game.weakPoint, but relative to the boss
-        const ang = e.rot * 1.4 + (i * Math.PI * 2) / 3;
-        w.position.set(Math.cos(ang) * 7.2, Math.sin(ang) * 7.2, 1.5);
-        const open = e.weakOpen * (e.weakHp[i] > 0 ? 1 : 0.15);
-        const orb = w.children[0] as THREE.Mesh;
-        const shell = w.children[1] as THREE.LineSegments;
-        const g = w.children[2] as THREE.Sprite;
-        orb.scale.setScalar(0.45 + open * 0.75 + Math.sin(t * 12 + i) * 0.08 * open);
-        (orb.material as THREE.MeshBasicMaterial).color.copy(PALETTE.violet).lerp(PALETTE.gold, open);
-        shell.scale.setScalar(1 + open * 0.5);
-        shell.rotation.set(t * 2, t * 1.3 + i, 0);
-        (shell.material as THREE.LineBasicMaterial).color.copy(PALETTE.magenta).lerp(PALETTE.white, open * 0.5);
-        g.material.opacity = open * 0.9;
-        g.scale.setScalar(4 + open * 3);
-      }
-    }
-  }
-
-  render(game: Game, realDt: number, simDt: number): void {
-    this.time += realDt;
+  render(duel: Duel | null, dt: number, ward: { up: boolean; holy: boolean }): void {
+    this.time += dt;
     const t = this.time;
-    const a = game.alpha;
 
-    // Enemies
-    for (const e of game.enemies) {
-      if (e.active) this.syncEnemy(e, a, t);
-      else if (e.view) {
-        this.enemyPools[(e.view as EnemyView).kind].release(e.view as EnemyView);
-        e.view = null;
-        e.viewKind = null;
+    // timers + emitters
+    for (let i = this.timers.length - 1; i >= 0; i--) {
+      if (this.timers[i].at <= t) {
+        const fn = this.timers[i].fn;
+        this.timers.splice(i, 1);
+        fn();
       }
     }
-    // Lock-on: brighten the targeted enemy's glow a touch
-    const tgt = game.aimTarget;
-    if (tgt && tgt.view) (tgt.view as EnemyView).glow.material.opacity += 0.25;
+    for (let i = this.emitters.length - 1; i >= 0; i--) {
+      this.emitters[i].fn(dt);
+      if (this.emitters[i].until <= t) this.emitters.splice(i, 1);
+    }
 
-    // Bolts + trails
-    const P = this.particles;
-    for (const b of game.bolts) {
-      let v = b.view as BoltView | null;
-      if (!b.active) {
-        if (v) {
-          this.boltPool.release(v);
-          b.view = null;
-        }
-        continue;
-      }
-      if (!v) {
-        v = this.boltPool.acquire();
-        b.view = v;
-      }
-      const x = b.px + (b.x - b.px) * a, y = b.py + (b.y - b.py) * a, z = b.pz + (b.z - b.pz) * a;
-      v.root.position.set(x, y, z);
-      const s = b.charged ? 1 + b.power * 1.6 : 1;
-      v.core.scale.setScalar(s);
-      v.glow.scale.setScalar(b.charged ? 3 + b.power * 4 : 2.2);
-      v.glow.material.color.copy(b.charged ? PALETTE.magenta : PALETTE.cyan);
-      v.ring.visible = b.charged;
-      if (b.charged) {
-        v.ring.scale.setScalar(0.8 + b.power);
-        v.ring.rotation.set(t * 4, t * 3, 0);
-      }
-      if (simDt > 0) {
-        P.emit({ count: b.charged ? 4 : 2, x, y, z, color: b.charged ? PALETTE.magenta : PALETTE.cyan, color2: PALETTE.white, speed: 0.6, size: b.charged ? 0.9 : 0.35, life: b.charged ? 0.45 : 0.28, drag: 2, radius: b.charged ? 0.4 : 0.08 });
+    this.updateFoe(duel, dt);
+    this.updateProjectiles(dt);
+    for (let i = this.bolts.length - 1; i >= 0; i--) {
+      const b = this.bolts[i];
+      b.age += dt;
+      (b.line.material as THREE.LineBasicMaterial).opacity = Math.max(0, 1 - b.age / 0.35) * (Math.random() < 0.3 ? 0.4 : 1);
+      if (b.age > 0.35) {
+        this.scene.remove(b.line);
+        b.line.geometry.dispose();
+        this.bolts.splice(i, 1);
       }
     }
 
-    // Enemy orbs
-    for (const o of game.orbs) {
-      let v = o.view as OrbView | null;
-      if (!o.active) {
-        if (v) {
-          this.orbPool.release(v);
-          o.view = null;
-        }
-        continue;
-      }
-      if (!v) {
-        v = this.orbPool.acquire();
-        o.view = v;
-      }
-      const x = o.px + (o.x - o.px) * a, y = o.py + (o.y - o.py) * a, z = o.pz + (o.z - o.pz) * a;
-      v.root.position.set(x, y, z);
-      v.root.scale.setScalar(o.big ? 1.6 : 1);
-      v.spikes.rotation.set(t * 5, t * 3, 0);
-      v.glow.scale.setScalar(3 + Math.sin(t * 20 + o.id) * 0.5);
-      if (simDt > 0) P.emit({ count: 1, x, y, z, color: PALETTE.red, color2: PALETTE.amber, speed: 0.4, size: o.big ? 0.9 : 0.6, life: 0.3, drag: 1 });
+    // ward shield
+    const wantWard = ward.up && (!duel || !duel.over);
+    this.wardOpacity += ((wantWard ? 1 : 0) - this.wardOpacity) * Math.min(1, dt * (wantWard ? 25 : 10));
+    this.wardPulse = Math.max(0, this.wardPulse - dt * 2.5);
+    const holy = ward.holy;
+    this.ward.visible = this.wardOpacity > 0.01;
+    this.wardMat.opacity = this.wardOpacity * 0.8;
+    this.wardMat.emissive.set(holy ? 0xffe8b0 : 0xffa020);
+    this.wardMat.emissiveIntensity = 0.25 + this.wardPulse * 1.2 + (holy ? 0.25 : 0);
+    const ws = 0.62 * (holy ? 1.3 : 1) * (0.85 + 0.15 * this.wardOpacity) * (1 + this.wardPulse * 0.12);
+    this.ward.scale.setScalar(ws);
+    this.ward.position.x += ((holy ? -0.02 : -0.3) - this.ward.position.x) * Math.min(1, dt * 12);
+    this.ward.rotation.y = holy ? 0 : 0.25;
+    for (const c of this.ward.children) {
+      const m = (c as THREE.Mesh).material as THREE.MeshBasicMaterial;
+      m.opacity = this.wardOpacity * (c === this.wardRim ? 0.2 + this.wardPulse * 0.8 : 0.7);
     }
+    this.wardRim.scale.setScalar(1 + this.wardPulse * 0.8);
 
-    // Shield
-    const shieldTarget = game.shieldUp ? 1 : 0;
-    this.shieldOpacity += (shieldTarget - this.shieldOpacity) * Math.min(1, realDt * (game.shieldUp ? 22 : 10));
-    const su = this.shieldMat.uniforms;
-    su.uOpacity.value = this.shieldOpacity * (0.75 + 0.25 * Math.min(1, game.mana / 30));
-    su.uTime.value = t;
-    su.uHit.value.z += realDt;
-    this.shield.visible = this.shieldOpacity > 0.01;
+    // barrier sigil & bark follow the player's state
+    const barrier = duel ? duel.player.barrier : 0;
+    const thorns = duel ? duel.player.thorns : 0;
+    const sTarget = barrier > 0 && this.sigilOpacity > 0 ? 1 : 0;
+    this.sigilOpacity += (sTarget - this.sigilOpacity) * Math.min(1, dt * 4);
+    const sm = this.sigil.material as THREE.MeshBasicMaterial;
+    sm.opacity = this.sigilOpacity * (0.55 + 0.1 * Math.sin(t * 3));
+    this.sigil.visible = this.sigilOpacity > 0.01;
+    this.sigil.rotation.z += dt * 0.25;
+    const bTarget = thorns > 0 && this.barkOpacity > 0 ? 1 : 0;
+    this.barkOpacity += (bTarget - this.barkOpacity) * Math.min(1, dt * 4);
+    this.bark.visible = this.barkOpacity > 0.01;
+    ((this.bark.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial).opacity = this.barkOpacity * 0.9;
+    this.bark.scale.setScalar(1.15 - 0.15 * this.barkOpacity);
 
-    // Casting hand + charge orb
-    this.handFlare = Math.max(0, this.handFlare - realDt * 6);
-    this.hand.scale.setScalar(0.7 + this.handFlare * 0.8);
-    this.hand.material.opacity = 0.35 + this.handFlare * 0.5;
-    const ch = game.charging ? game.charge : 0;
-    this.chargeGlow.scale.setScalar(0.01 + ch * 1.4 + (ch >= 1 ? Math.sin(t * 30) * 0.12 : 0));
-    this.chargeGlow.material.color.copy(PALETTE.violet).lerp(PALETTE.magenta, ch);
-    if (game.charging && simDt > 0 && Math.random() < 0.6) {
-      // Sparks spiralling into the charge orb.
-      const ang = Math.random() * Math.PI * 2;
-      P.emit({ count: 1, x: Math.cos(ang) * 1.2, y: -0.6 + Math.sin(ang) * 0.8, z: -2.2, color: PALETTE.magenta, color2: PALETTE.cyan, speed: 0.5, size: 0.2, life: 0.3, drag: 0 });
-    }
+    // staff
+    this.staffGlow = Math.max(0, this.staffGlow - dt * 1.5);
+    this.staffGem.emissiveIntensity = 0.5 + this.staffGlow * 2.5 + 0.1 * Math.sin(t * 2);
+    if (this.staffGlow <= 0) this.staffGem.emissive.lerp(C(0x4aa8ff), Math.min(1, dt * 2));
+    this.staff.position.y = -0.3 + Math.sin(t * 1.3) * 0.006 - this.staffGlow * 0.03;
+    this.staff.rotation.x = -0.15 - this.staffGlow * 0.2;
 
-    // Shockwave ring
-    if (this.shockT >= 0) {
-      this.shockT += realDt;
-      const k = this.shockT / 0.9;
-      const r = 2 + k * 60;
-      this.shockRing.scale.set(r * 1.4, r, r);
-      this.shockRing.position.set(0, 0, -4 - k * 40);
-      (this.shockRing.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - k);
-      if (k >= 1) {
-        this.shockT = -1;
-        this.shockRing.visible = false;
-      }
-    }
-
-    // Particles run on game time (they freeze during hit-stop for extra punch).
-    P.update(simDt);
-    this.env.speed = 9 * (game.timeScale * game.handLostScale);
-    this.env.update(realDt * game.timeScale * game.handLostScale, t);
-
-    // Camera shake (trauma²)
-    this.trauma = Math.max(0, this.trauma - realDt * 1.6);
+    // camera: gentle sway, shake, defeat fall
+    this.trauma = Math.max(0, this.trauma - dt * 1.6);
     const sh = this.trauma * this.trauma;
-    const n1 = Math.sin(t * 61.3) * 0.5 + Math.sin(t * 97.1) * 0.5;
-    const n2 = Math.sin(t * 53.7 + 1.3) * 0.5 + Math.sin(t * 83.9 + 2.1) * 0.5;
-    const n3 = Math.sin(t * 71.1 + 4.2);
-    this.camera.position.set(n1 * sh * 0.5, n2 * sh * 0.4, 0);
-    this.camera.rotation.set(n2 * sh * 0.02, n1 * sh * 0.02, n3 * sh * 0.03);
+    const cam = this.camera;
+    cam.position.set(
+      this.camBase.x + Math.sin(t * 0.37) * 0.06 + (Math.random() - 0.5) * sh * 0.35,
+      this.camBase.y + Math.sin(t * 0.53) * 0.03 + (Math.random() - 0.5) * sh * 0.3,
+      this.camBase.z,
+    );
+    cam.lookAt(this.camLook);
+    cam.rotation.z += (Math.random() - 0.5) * sh * 0.05;
+    let desat = 0;
+    if (this.defeatAt >= 0) {
+      const k = smooth(clamp01((t - this.defeatAt) / 1.6));
+      cam.position.y -= k * (this.camBase.y - 0.35);
+      cam.rotation.z += k * 0.5;
+      cam.rotation.x += k * 0.25;
+      desat = k * 0.8;
+    }
 
-    // Post uniforms
-    this.flash = Math.max(0, this.flash - realDt * 2.2);
-    this.aberration = Math.max(0.0, this.aberration - realDt * 0.08);
+    this.scenery.update(t, dt);
+    this.particles.update(dt);
+
+    this.flash = Math.max(0, this.flash - dt * 2.2);
     const u = this.post.u;
-    u.uAberration.value = this.aberration + game.shockwaveFlash * 0.02;
     u.uFlash.value = this.flash;
-    u.uFlashColor.value.copy(this.flashColor);
     u.uTime.value = t;
-    u.uLost.value = 1 - game.handLostScale;
-    u.uDesat.value = game.mode === 'gameover' ? Math.min(0.7, game.gameOverTime * 0.6) : 0;
-    u.uVignette.value = 1 + (1 - game.health / game.maxHealth) * 0.35;
-
-    this.post.render(realDt);
+    u.uDesat.value = desat;
+    u.uAberration.value = sh * 0.012;
+    this.post.render(dt);
   }
 
-  /** Screen position of an enemy's lock-on point (CSS px). */
-  enemyScreen(e: Enemy, out: { x: number; y: number }): boolean {
-    return this.project(e.x, e.y, e.z, out);
+  private updateFoe(duel: Duel | null, dt: number): void {
+    const rig = this.rig;
+    if (!rig) return;
+    const t = this.time;
+    const g = rig.group;
+    // idle
+    const breathe = Math.sin(t * 2.1);
+    let z = 0, y = 0, lean = breathe * 0.03, armR = -0.1 + breathe * 0.05, armL = -0.1 - breathe * 0.05, headX = 0;
+    if (rig.flies) y += 0.25 + Math.sin(t * 1.6) * 0.15;
+    // spawn: rise from the mist
+    const sp = clamp01((t - this.spawnAt) / 0.9);
+    y -= (1 - easeOut(sp)) * 1.2;
+    // attack
+    const a = this.atk;
+    if (a.active) {
+      const e = t - a.start;
+      const lungeDist = Math.max(0.5, this.camBase.z - 3.4 - rig.top * 0.9 - (rig.quadruped ? 0.6 : 0));
+      if (e < a.windup) {
+        const k = smooth(e / a.windup);
+        lean -= 0.35 * k;
+        armR -= 2.4 * k;
+        armL -= (a.style === 'melee' ? 0.6 : 1.6) * k;
+        headX -= 0.2 * k;
+        z -= 0.25 * k;
+      } else if (e < a.windup + a.travel) {
+        const k = (e - a.windup) / a.travel;
+        if (a.style === 'melee') {
+          z += -0.25 + (lungeDist + 0.25) * easeIn(k);
+          lean += -0.35 + 0.75 * easeIn(k);
+          armR += -2.4 + 3.0 * easeIn(clamp01((k - 0.6) / 0.4));
+          armL -= 0.6;
+          if (rig.quadruped) y += Math.sin(k * Math.PI) * 0.5;
+        } else {
+          lean += 0.15;
+          armR -= 1.5;
+          armL -= 1.2;
+          headX += 0.15;
+        }
+      } else {
+        const r = clamp01((e - a.windup - a.travel) / 0.5);
+        if (a.style === 'melee') {
+          z += lungeDist * (1 - smooth(r));
+          lean += 0.4 * (1 - r);
+          armR += 0.6 * (1 - r);
+        }
+        if (r >= 1) a.active = false;
+      }
+    }
+    // hit reaction
+    const he = t - this.hitAt;
+    if (he < 0.5) {
+      const k = Math.exp(-he * 9) * this.hitPower;
+      z -= k * 0.35;
+      lean -= k * 0.25;
+      headX -= k * 0.3;
+    }
+    // charging: trembles and glows
+    const charging = !!duel?.foe.charging;
+    this.charge += ((charging ? 1 : 0) - this.charge) * Math.min(1, dt * 3);
+    if (this.charge > 0.01) {
+      g.position.x = (Math.random() - 0.5) * 0.04 * this.charge;
+      lean -= 0.2 * this.charge;
+      armR -= 1.2 * this.charge;
+      if (Math.random() < this.charge * 0.5) {
+        const p = this.foeChest();
+        const ang = Math.random() * Math.PI * 2;
+        this.particles.emit({ count: 1, x: p.x + Math.cos(ang) * 1.2, y: p.y + Math.sin(ang) * 1.2, z: p.z, color: this.boltColor(), color2: WHITE, speed: 2.4, size: 0.1, life: 0.5, drag: 0, dir: { x: -Math.cos(ang), y: -Math.sin(ang), z: 0 }, spread: 0.05 });
+      }
+    } else g.position.x = 0;
+    // death
+    let sc = 1;
+    if (this.deathAt >= 0) {
+      const k = clamp01((t - this.deathAt) / 1.4);
+      lean -= easeIn(k) * 1.2;
+      y -= easeIn(k) * 1.6;
+      sc = 1 - k * 0.3;
+    }
+    g.position.y = y;
+    g.position.z = z;
+    g.scale.setScalar(rig.scale * sc);
+    rig.body.rotation.x = rig.quadruped ? -lean * 0.4 : lean;
+    rig.head.rotation.x = headX;
+    if (!rig.quadruped) {
+      rig.armR.rotation.x = armR;
+      rig.armL.rotation.x = armL;
+    } else if (this.foeDef?.model === 'wyrm') {
+      // wings beat slowly, flare on wind-up
+      const flare = a.active && t - a.start < a.windup ? 0.6 : 0;
+      rig.armL.rotation.z = 0.2 + Math.sin(t * 1.4) * 0.15 + flare;
+      rig.armR.rotation.z = -0.2 - Math.sin(t * 1.4) * 0.15 - flare;
+    } else {
+      rig.armR.rotation.x = Math.sin(t * 3) * 0.05 + (a.active ? -0.5 : 0);
+      rig.armL.rotation.x = -Math.sin(t * 3) * 0.05 + (a.active ? -0.5 : 0);
+    }
+    // material flashes
+    const hitGlow = he < 0.25 ? (1 - he / 0.25) * Math.min(1, this.hitPower) : 0;
+    for (const m of rig.materials) {
+      const base = m.userData.baseEmissive as THREE.Color;
+      if (hitGlow > 0) {
+        m.emissive.setRGB(1, 0.9, 0.8);
+        m.emissiveIntensity = hitGlow * 0.8;
+      } else {
+        m.emissive.copy(base);
+        m.emissiveIntensity = m.userData.baseEI as number;
+      }
+    }
+    for (const m of rig.glow) if (hitGlow <= 0) m.emissiveIntensity = (m.userData.baseEI as number) * (1 + this.charge * 2.5 + 0.2 * Math.sin(t * 4));
+    // guard bubble
+    const guard = duel?.foe.guard ?? 0;
+    const gTarget = guard > 0 && this.deathAt < 0 ? 0.28 : 0;
+    this.guardOpacity += (gTarget - this.guardOpacity) * Math.min(1, dt * 5);
+    const gm = this.guardBubble.material as THREE.MeshStandardMaterial;
+    gm.opacity = this.guardOpacity;
+    this.guardBubble.visible = this.guardOpacity > 0.01;
+    this.guardBubble.position.set(0, y + rig.top * 0.5, z);
+    this.guardBubble.scale.set(rig.top * 0.45, rig.top * 0.6, rig.top * 0.45);
+    this.guardBubble.rotation.y = t * 0.3;
+    // stun stars
+    this.stars.visible = this.stunned && this.deathAt < 0;
+    if (this.stars.visible) {
+      this.stars.position.set(0, y + rig.top + 0.1, z);
+      this.stars.children.forEach((s, i) => {
+        const ang = t * 3 + (i / 4) * Math.PI * 2;
+        s.position.set(Math.cos(ang) * 0.4, Math.sin(t * 5 + i) * 0.05, Math.sin(ang) * 0.4);
+        s.rotation.y = t * 4;
+      });
+    }
   }
 
-  /** Approximate on-screen radius in px for an enemy. */
-  enemyScreenRadius(e: Enemy): number {
-    const d = Math.max(1, -e.z);
-    const f = this.height / (2 * Math.tan((this.camera.fov * Math.PI) / 360));
-    return (e.radius * f) / d;
-  }
-
-  weakPointScreen(game: Game, e: Enemy, i: number, out: { x: number; y: number }): boolean {
-    game.weakPoint(e, i, this.wp);
-    return this.project(this.wp.x, this.wp.y, this.wp.z, out);
-  }
-
-  get colorTmp(): THREE.Color {
-    return this.tmpC;
+  private updateProjectiles(dt: number): void {
+    for (let i = this.projs.length - 1; i >= 0; i--) {
+      const p = this.projs[i];
+      p.t += dt;
+      const k = Math.min(1, p.t / p.dur);
+      p.obj.position.lerpVectors(p.from, p.to, k);
+      p.obj.position.y += Math.sin(k * Math.PI) * p.arc;
+      if (p.spin) p.obj.rotation.set(p.t * p.spin, p.t * p.spin * 0.7, 0);
+      else p.obj.lookAt(p.to);
+      p.trail?.(p.obj.position, dt);
+      if (k >= 1) {
+        this.scene.remove(p.obj);
+        this.projs.splice(i, 1);
+      }
+    }
   }
 }

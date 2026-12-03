@@ -1,0 +1,123 @@
+import { describe, expect, it } from 'vitest';
+import { GestureRecognizer } from '../src/input/gestures';
+import { SpellGestureDetector, type SpellGestureId } from '../src/input/spellGestures';
+import { POSES, synthHand, type SynthHandSpec } from '../src/input/synthHand';
+import type { RawHand } from '../src/input/types';
+
+const ASPECT = 4 / 3;
+const FPS = 30;
+
+/** Drive recognizer + detector with a per-frame hand generator; returns gesture ids emitted. */
+function simulate(seconds: number, hands: (t: number) => RawHand[], start = 0) {
+  const rec = new GestureRecognizer({ aimHand: 'Right' });
+  const det = new SpellGestureDetector();
+  const out: SpellGestureId[] = [];
+  const wards: boolean[] = [];
+  const n = Math.round(seconds * FPS);
+  for (let i = 0; i < n; i++) {
+    const t = start + i / FPS;
+    const g = rec.update({ t: t * 1000, hands: hands(t) }, ASPECT);
+    det.update(g);
+    for (const e of det.events) out.push(e.id);
+    det.events.length = 0;
+    wards.push(det.ward);
+  }
+  return { out, wards, det };
+}
+
+const R = (spec: SynthHandSpec, x: number, y: number, scale = 0.13) => synthHand({ ...spec, handedness: 'Right', x, y, scale, aspect: ASPECT });
+const L = (spec: SynthHandSpec, x = 0.75, y = 0.72, scale = 0.13) => synthHand({ ...spec, handedness: 'Left', x, y, scale, aspect: ASPECT });
+const IDLE: SynthHandSpec = { index: 'half', middle: 'half', ring: 'half', pinky: 'half', thumb: 'tucked' };
+
+describe('spell gestures', () => {
+  it('pinch then release = pinchTap (Firebolt)', () => {
+    const { out } = simulate(1.5, (t) => [R(t > 0.4 && t < 0.8 ? POSES.pinch : POSES.point, 0.35, 0.65)]);
+    expect(out).toEqual(['pinchTap']);
+  });
+
+  it('pinch and pull the hand back = pinchPull (Leech), not a tap', () => {
+    const { out } = simulate(1.6, (t) => {
+      const pinching = t > 0.3 && t < 1.1;
+      const k = Math.min(1, Math.max(0, (t - 0.5) / 0.3));
+      return [R(pinching ? POSES.pinch : POSES.point, 0.35, 0.65, 0.14 * (1 - 0.3 * k))];
+    });
+    expect(out).toEqual(['pinchPull']);
+  });
+
+  it('open palm swept sideways = swipe (Wave of Flame)', () => {
+    const { out } = simulate(1.4, (t) => {
+      const k = Math.min(1, Math.max(0, (t - 0.4) / 0.25));
+      return [R(POSES.open, 0.55 - 0.3 * k, 0.65)];
+    });
+    expect(out).toEqual(['swipe']);
+  });
+
+  it('pointing finger flicked upward = flickUp (Frost Lance)', () => {
+    const { out } = simulate(1.4, (t) => {
+      const k = Math.min(1, Math.max(0, (t - 0.4) / 0.2));
+      return [R(POSES.point, 0.35, 0.8 - 0.22 * k)];
+    });
+    expect(out).toEqual(['flickUp']);
+  });
+
+  it('fist slammed down = slamDown (Thunderclap)', () => {
+    const { out } = simulate(1.4, (t) => {
+      const k = Math.min(1, Math.max(0, (t - 0.4) / 0.2));
+      return [R(POSES.fist, 0.35, 0.45 + 0.25 * k)];
+    });
+    expect(out).toEqual(['slamDown']);
+  });
+
+  it('drawing a circle with the index finger = circle (Sigil), with no stray flicks', () => {
+    const { out } = simulate(2.6, (t) => {
+      const a = Math.max(0, t - 0.3) * Math.PI * 2 * 0.75; // 0.75 rev/s
+      return [R(POSES.point, 0.36 + Math.cos(a) * 0.08, 0.66 + Math.sin(a) * 0.08)];
+    });
+    expect(out).toContain('circle');
+    expect(out.filter((g) => g !== 'circle')).toEqual([]);
+  });
+
+  it('slow drift does not trigger motion gestures', () => {
+    const { out } = simulate(3, (t) => [R(t % 1 < 0.5 ? POSES.point : POSES.open, 0.3 + t * 0.03, 0.6 + t * 0.02), L(IDLE)]);
+    expect(out).toEqual([]);
+  });
+
+  it('palms together held = palmsTogether (Mending Light), once per hold', () => {
+    const { out } = simulate(2.5, () => [R(POSES.open, 0.44, 0.65), L(POSES.open, 0.56, 0.65)]);
+    expect(out).toEqual(['palmsTogether']);
+  });
+
+  it('fists together held = fistsTogether (Ironbark)', () => {
+    const { out } = simulate(1.5, () => [R(POSES.fist, 0.44, 0.65), L(POSES.fist, 0.56, 0.65)]);
+    expect(out).toEqual(['fistsTogether']);
+  });
+
+  it('both palms raised high = palmsRaised (Starfall), not palmsTogether', () => {
+    const { out } = simulate(1.6, () => [R(POSES.open, 0.4, 0.2), L(POSES.open, 0.6, 0.2)]);
+    expect(out).toEqual(['palmsRaised']);
+  });
+
+  it('off-hand fist held = meditate', () => {
+    const { out } = simulate(1.5, () => [R(POSES.point, 0.3, 0.65), L(POSES.fist)]);
+    expect(out).toEqual(['meditate']);
+  });
+
+  it('both palms pushed at the camera = push (Gale)', () => {
+    const { out } = simulate(1.2, (t) => {
+      const k = Math.min(1, Math.max(0, (t - 0.6) / 0.3));
+      const s = 0.12 * (1 + 0.35 * k);
+      return [R(POSES.open, 0.36, 0.62, s), L(POSES.open, 0.66, 0.62, s)];
+    });
+    expect(out).toContain('push');
+  });
+
+  it('ward is up while an open palm faces the camera; holy ward needs both', () => {
+    const one = simulate(0.6, () => [R(POSES.point, 0.3, 0.65), L(POSES.open)]);
+    expect(one.wards.at(-1)).toBe(true);
+    expect(one.det.holyWard).toBe(false);
+    const both = simulate(0.6, () => [R(POSES.open, 0.25, 0.65), L(POSES.open, 0.75)]);
+    expect(both.det.holyWard).toBe(true);
+    const none = simulate(0.6, () => [R(POSES.point, 0.3, 0.65), L(IDLE)]);
+    expect(none.wards.at(-1)).toBe(false);
+  });
+});

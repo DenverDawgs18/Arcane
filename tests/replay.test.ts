@@ -1,31 +1,32 @@
-import { readFileSync, existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { GestureRecognizer } from '../src/input/gestures';
+import { SpellGestureDetector, type SpellGestureId } from '../src/input/spellGestures';
 import type { Recording } from '../src/input/types';
 
 const PATH = 'public/recordings/demo.json';
 
 describe('demo recording through the gesture pipeline', () => {
-  it.skipIf(!existsSync(PATH))('produces every gesture the game needs', () => {
+  it.skipIf(!existsSync(PATH))('performs the spell gestures the training duel needs (and a few more)', () => {
     const rec = JSON.parse(readFileSync(PATH, 'utf8')) as Recording;
     const r = new GestureRecognizer({ aimHand: 'Right' });
-    const seen = { point: 0, pinch: 0, shield: 0, fist: 0, push: 0, pinchStarts: 0 };
-    let wasPinch = false;
+    const det = new SpellGestureDetector();
+    const count: Partial<Record<SpellGestureId, number>> = {};
+    let wardFrames = 0;
     for (const f of rec.frames) {
       const g = r.update(f, rec.aspect);
-      if (g.aim.pose === 'point') seen.point++;
-      if (g.aim.pose === 'pinch') seen.pinch++;
-      if (g.aim.pose === 'pinch' && !wasPinch) seen.pinchStarts++;
-      wasPinch = g.aim.pose === 'pinch';
-      if (g.off.pose === 'open') seen.shield++;
-      if (g.off.pose === 'fist') seen.fist++;
-      if (g.push) seen.push++;
+      det.update(g);
+      for (const e of det.events) count[e.id] = (count[e.id] ?? 0) + 1;
+      det.events.length = 0;
+      if (det.ward) wardFrames++;
     }
-    expect(seen.point).toBeGreaterThan(100);
-    expect(seen.pinchStarts).toBeGreaterThanOrEqual(5);
-    expect(seen.pinch).toBeGreaterThan(40); // includes the long charge
-    expect(seen.shield).toBeGreaterThan(30);
-    expect(seen.fist).toBeGreaterThan(25);
-    expect(seen.push).toBe(1);
+    expect(count.pinchTap).toBe(5);
+    expect(count.meditate).toBe(1);
+    expect(count.swipe).toBe(1);
+    expect(count.flickUp).toBe(1);
+    expect(count.circle).toBeGreaterThanOrEqual(1);
+    expect(count.pinchPull ?? 0).toBe(0);
+    expect(count.slamDown ?? 0).toBe(0);
+    expect(wardFrames).toBeGreaterThan(5 * 50);
   });
 });

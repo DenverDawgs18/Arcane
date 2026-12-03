@@ -1,20 +1,23 @@
 // Menu screens: title, raise hands, calibration, pause, settings, game over.
 // Buttons carry data-gesture so they can be clicked with the reticle + pinch.
 
+import { ACTS, type FoeDef } from '../game/foes';
+import { rewardDesc, rewardTitle, type Reward } from '../game/run';
+import { SPELLS, type SpellId } from '../game/spells';
 import { DEFAULT_THRESHOLDS, type Settings } from '../settings';
 
-const SIGIL = `
-<svg class="sigil" viewBox="-100 -100 200 200">
-  <g fill="none" stroke-width="0.4">
-    <circle r="92" stroke="#9b5cff" stroke-opacity="0.6"/>
-    <circle r="86" stroke="#35f2ff" stroke-opacity="0.35" stroke-dasharray="2 3"/>
-    <circle r="60" stroke="#ff3df0" stroke-opacity="0.35"/>
-    <path d="M0 -86 L50.5 69.6 L-81.8 -26.6 L81.8 -26.6 L-50.5 69.6 Z" stroke="#9b5cff" stroke-opacity="0.45"/>
-    ${Array.from({ length: 36 }, (_, i) => {
-      const a = (i / 36) * Math.PI * 2;
-      const r0 = i % 3 === 0 ? 74 : 80;
-      return `<line x1="${(Math.cos(a) * r0).toFixed(1)}" y1="${(Math.sin(a) * r0).toFixed(1)}" x2="${(Math.cos(a) * 86).toFixed(1)}" y2="${(Math.sin(a) * 86).toFixed(1)}" stroke="#35f2ff" stroke-opacity="0.5"/>`;
+const ROMAN = ['', 'I', 'II', 'III', 'IV'];
+
+const CREST = `
+<svg class="crest" viewBox="-100 -100 200 200" aria-hidden="true">
+  <g fill="none" stroke="#c9a040" stroke-width="0.8">
+    <circle r="92" stroke-opacity="0.5"/>
+    <circle r="86" stroke-opacity="0.3" stroke-dasharray="1 3"/>
+    ${Array.from({ length: 24 }, (_, i) => {
+      const a = (i / 24) * Math.PI * 2;
+      return `<text x="${(Math.cos(a) * 78).toFixed(1)}" y="${(Math.sin(a) * 78).toFixed(1)}" transform="rotate(${((a * 180) / Math.PI + 90).toFixed(1)} ${(Math.cos(a) * 78).toFixed(1)} ${(Math.sin(a) * 78).toFixed(1)})" font-size="9" fill="#c9a040" fill-opacity="0.45" stroke="none" text-anchor="middle">${'ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾᛁᛃᛇᛈᛉᛊᛏᛒᛖᛗᛚᛜᛞᛟ'[i]}</text>`;
     }).join('')}
+    <path d="M0 -64 L37.6 51.8 L-60.9 -19.8 L60.9 -19.8 L-37.6 51.8 Z" stroke-opacity="0.3"/>
   </g>
 </svg>`;
 
@@ -56,22 +59,24 @@ export class Screens {
     });
   }
 
-  title(cb: TitleCallbacks, highScore: number, replayName: string | null): void {
+  title(cb: TitleCallbacks, stats: { best: number; runs: number }, replayName: string | null): void {
     const s = this.mount(
       'title',
-      `${SIGIL}
-      <div class="logo">ARCANE</div>
-      <div class="tagline">cast spells with your bare hands</div>
-      <div class="row" style="flex-direction:column;align-items:center">
-        <button class="btn primary" id="b-hands" data-gesture>${replayName ? 'Play recording' : 'Play with your hands'}<span class="sub">${replayName ? `replaying ${replayName}` : 'uses your webcam · nothing leaves your device'}</span></button>
+      `${CREST}
+      <div class="logo">Arcane</div>
+      <div class="tagline">a duel of hands and spells</div>
+      <div class="row col">
+        <button class="btn primary" id="b-hands" data-gesture>${replayName ? 'Play the recording' : 'Begin with your hands'}<span class="sub">${replayName ? `replaying ${replayName}` : 'uses your webcam · nothing leaves your device'}</span></button>
         <button class="btn" id="b-kb" data-gesture>Mouse &amp; keyboard<span class="sub">no camera needed</span></button>
         <div class="row">
-          <button class="btn small" id="b-train" data-gesture>Training</button>
+          <button class="btn small" id="b-train" data-gesture>Training duel</button>
           <button class="btn small" id="b-settings" data-gesture>Settings</button>
         </div>
       </div>
-      <div class="hs">HIGH SCORE ${highScore.toLocaleString('en-US')}</div>
-      <div class="note">☝️ point to aim · 🤏 pinch to cast (hold to charge) · ✋ left palm shields · ✊ left fist focuses · 🤲 push both palms for a shockwave · raise both fists for 1 s to pause<br/>
+      ${stats.runs ? `<div class="hs">Furthest: ${stats.best} of 9 foes · ${stats.runs} run${stats.runs === 1 ? '' : 's'}</div>` : ''}
+      <div class="note">Duel the creatures of the Darkwood, the Barrow Crypt and Castle Ashenmoor, one at a time.
+      On your turn, cast a spell by performing its gesture. On theirs, raise your palm to ward.
+      Each victory teaches you a new spell, and a new gesture.<br/>
       <kbd>C</kbd> camera · <kbd>D</kbd> debug · <kbd>R</kbd> record landmarks · <kbd>M</kbd> music · <kbd>Esc</kbd> pause</div>`,
       false,
     );
@@ -84,7 +89,7 @@ export class Screens {
   raise(onSkip: () => void, onBack: () => void, onKeyboard: () => void): { canvas: HTMLCanvasElement; status: HTMLElement; left: HTMLElement; right: HTMLElement } {
     const s = this.mount(
       'raise',
-      `<h2 class="title">RAISE YOUR HANDS</h2>
+      `<h2 class="title">Raise your hands</h2>
        <div class="subtitle">sit about an arm's length from the screen · palms toward the camera</div>
        <div class="preview-big"><canvas width="960" height="720"></canvas></div>
        <div class="hand-status"><div id="hs-left">LEFT HAND</div><div id="hs-right">RIGHT HAND</div></div>
@@ -110,15 +115,15 @@ export class Screens {
     const s = this.mount(
       'calibrate',
       `<div class="cal-info">
-         <h2 class="title">CALIBRATE YOUR AIM</h2>
+         <h2 class="title">Calibrate your pointer</h2>
          <div class="subtitle" id="c-text">point at the glowing corner</div>
-         <div class="note">Use small, comfortable motions: this maps your reach onto the whole screen.</div>
+         <div class="note">Use small, comfortable motions. Your pointing finger becomes a cursor for menus and rewards (pinch to choose).</div>
          <div class="cal-timer"><i></i></div>
          <div class="row" style="margin-top:16px"><button class="btn small" id="b-skip">Skip</button></div>
        </div>
        <div class="cal-target"><svg viewBox="0 0 90 90">
-         <circle class="pulse" cx="45" cy="45" r="30" fill="none" stroke="var(--magenta)" stroke-width="3"/>
-         <circle cx="45" cy="45" r="40" fill="none" stroke="var(--cyan)" stroke-width="4" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 45 45)" class="ring"/>
+         <circle class="pulse" cx="45" cy="45" r="30" fill="none" stroke="#ffe08a" stroke-width="3"/>
+         <circle cx="45" cy="45" r="40" fill="none" stroke="#c9a040" stroke-width="4" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 45 45)" class="ring"/>
          <circle cx="45" cy="45" r="6" fill="#fff"/>
        </svg></div>
        <div class="cal-dot"></div>`,
@@ -133,15 +138,16 @@ export class Screens {
     };
   }
 
-  pause(cb: { resume(): void; recalibrate(): void; settings(): void; quit(): void; skipTraining?: () => void }, hands: boolean): void {
+  pause(cb: { resume(): void; recalibrate(): void; settings(): void; quit(): void; skipTraining?: () => void; spellbook?: () => void }, hands: boolean): void {
     const s = this.mount(
       'pause',
-      `<h2 class="title">PAUSED</h2>
-       <div class="subtitle">${hands ? 'pinch a button · or raise both fists again' : 'press Esc to resume'}</div>
+      `<h2 class="title">Paused</h2>
+       <div class="subtitle">${hands ? 'point and pinch a button · or raise both fists again' : 'press Esc to resume'}</div>
        <div class="row" style="flex-direction:column;align-items:center">
          <button class="btn primary" id="b-resume" data-gesture>Resume</button>
          ${cb.skipTraining ? '<button class="btn" id="b-skiptr" data-gesture>Skip training</button>' : ''}
-         ${hands ? '<button class="btn" id="b-recal" data-gesture>Recalibrate aim</button>' : ''}
+         ${cb.spellbook ? '<button class="btn" id="b-book" data-gesture>Gesture guide</button>' : ''}
+         ${hands ? '<button class="btn" id="b-recal" data-gesture>Recalibrate pointer</button>' : ''}
          <button class="btn" id="b-settings" data-gesture>Settings</button>
          <button class="btn" id="b-quit" data-gesture>Quit to title</button>
        </div>`,
@@ -151,26 +157,123 @@ export class Screens {
     this.on(s, '#b-settings', cb.settings);
     this.on(s, '#b-quit', cb.quit);
     if (cb.skipTraining) this.on(s, '#b-skiptr', cb.skipTraining);
+    if (cb.spellbook) this.on(s, '#b-book', cb.spellbook);
   }
 
-  gameOver(stats: { score: number; best: number; wave: number; kills: number; multiplier: number; newBest: boolean }, cb: { again(): void; title(): void }, hands: boolean): void {
+  /** Encounter card shown before each duel. */
+  encounter(foe: FoeDef, act: number | null, index: number, onGo: () => void, hands: boolean): void {
+    const a = act === null ? null : ACTS[act];
     const s = this.mount(
-      'gameover',
-      `<h2 class="title" style="color:var(--red);text-shadow:0 0 20px var(--red)">THE VOID CLAIMS YOU</h2>
-       ${stats.newBest ? '<div class="newbest">NEW HIGH SCORE</div>' : '<div class="subtitle">best ' + stats.best.toLocaleString('en-US') + '</div>'}
+      'encounter',
+      `<div class="card-encounter ${foe.boss ? 'boss' : ''}">
+        ${a ? `<div class="kicker">Act ${ROMAN[act! + 1]} · ${a.name}</div><div class="sub-kicker">${a.subtitle}</div>` : '<div class="kicker">Training</div>'}
+        <div class="divider">✦</div>
+        <div class="foe-name">${foe.name}</div>
+        <div class="foe-title">${foe.title}</div>
+        <div class="foe-meta">${foe.hp} health${foe.armor ? ` · ${Math.round(foe.armor * 100)}% armour` : ''}${foe.boss ? ' · <b>Boss</b>' : act !== null ? ` · foe ${index + 1} of 2` : ''}</div>
+        <button class="btn primary" id="b-go" data-gesture>${foe.boss ? 'Face it' : 'Begin the duel'}</button>
+        <div class="note">${hands ? 'Point and pinch the button, or press Enter.' : 'Click, or press Enter.'}</div>
+      </div>`,
+    );
+    this.on(s, '#b-go', onGo);
+  }
+
+  /** Pick one of three rewards after a win. */
+  reward(rewards: Reward[], known: Partial<Record<SpellId, number>>, hp: { hp: number; maxHp: number }, onPick: (r: Reward) => void, hands: boolean): void {
+    const cards = rewards
+      .map((r, i) => {
+        const spell = 'spell' in r ? SPELLS[r.spell] : null;
+        const kind = r.kind === 'learn' ? 'New spell' : r.kind === 'upgrade' ? 'Empower' : 'Boon';
+        const glyph = spell ? spell.glyph : r.kind === 'vigor' ? '❤' : '◆';
+        const how = spell ? (spell.gesture ? `<div class="how"><b>Gesture:</b> ${spell.how}</div>` : `<div class="how"><b>How:</b> ${spell.how}</div>`) : '';
+        const cost = spell && spell.gesture ? `<div class="cost">${spell.mana ? `${spell.mana} mana` : 'free'}</div>` : '';
+        const cur = r.kind === 'upgrade' ? `<div class="was">now: ${SPELLS[r.spell].desc(known[r.spell] ?? 1)}</div>` : '';
+        return `<button class="reward-card ${spell?.school ?? r.kind}" data-i="${i}" data-gesture>
+          <div class="kind">${kind}</div>
+          <div class="glyph">${glyph}</div>
+          <div class="title">${rewardTitle(r)}</div>
+          ${cost}
+          <div class="desc">${rewardDesc(r)}</div>
+          ${cur}
+          ${how}
+          <kbd>${i + 1}</kbd>
+        </button>`;
+      })
+      .join('');
+    const s = this.mount(
+      'reward',
+      `<h2 class="title">Spoils of victory</h2>
+       <div class="subtitle">choose one · health ${hp.hp}/${hp.maxHp}</div>
+       <div class="rewards">${cards}</div>
+       <div class="note">${hands ? 'Point at a card and pinch to choose.' : 'Click a card or press 1, 2 or 3.'}</div>`,
+    );
+    s.querySelectorAll<HTMLElement>('.reward-card').forEach((el) =>
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        onPick(rewards[Number(el.dataset.i)]);
+      }),
+    );
+  }
+
+  /** Short interstitial when a new spell is learned: the gesture to practise. */
+  learned(spell: SpellId, level: number, onGo: () => void): void {
+    const d = SPELLS[spell];
+    const s = this.mount(
+      'learned',
+      `<div class="card-encounter">
+        <div class="kicker">${level > 1 ? 'Empowered' : 'You have learned'}</div>
+        <div class="divider">✦</div>
+        <div class="glyph-big">${d.glyph}</div>
+        <div class="foe-name">${d.name}${level > 1 ? ' ' + ROMAN[level] : ''}</div>
+        <div class="foe-title">${d.desc(level)}</div>
+        <div class="foe-meta"><b>${d.gesture ? 'Gesture' : 'How'}:</b> ${d.how}</div>
+        <button class="btn primary" id="b-go" data-gesture>Onward</button>
+      </div>`,
+    );
+    this.on(s, '#b-go', onGo);
+  }
+
+  runOver(won: boolean, stats: { wins: number; spells: SpellId[]; foe: string; time: number }, cb: { again(): void; title(): void }, hands: boolean): void {
+    const mins = Math.floor(stats.time / 60), secs = Math.round(stats.time % 60);
+    const s = this.mount(
+      'runover',
+      `<h2 class="title ${won ? 'won' : 'lost'}">${won ? 'The Wyrm is slain' : 'You have fallen'}</h2>
+       <div class="subtitle">${won ? 'Castle Ashenmoor is free, and songs will be sung' : `struck down by ${stats.foe}`}</div>
        <div class="stats">
-         <div>SCORE<b>${stats.score.toLocaleString('en-US')}</b></div>
-         <div>WAVE<b>${stats.wave}</b></div>
-         <div>BEST COMBO<b>×${stats.multiplier}</b></div>
+         <div>Foes defeated<b>${stats.wins}</b></div>
+         <div>Spells known<b>${stats.spells.length}</b></div>
+         <div>Time<b>${mins}:${String(secs).padStart(2, '0')}</b></div>
        </div>
+       <div class="spells-known">${stats.spells.map((sp) => `<span title="${SPELLS[sp].name}">${SPELLS[sp].glyph} ${SPELLS[sp].name}</span>`).join('')}</div>
        <div class="row">
-         <button class="btn primary" id="b-again" data-gesture>Cast again</button>
+         <button class="btn primary" id="b-again" data-gesture>${won ? 'Another run' : 'Try again'}</button>
          <button class="btn" id="b-title" data-gesture>Title</button>
        </div>
-       <div class="note">${hands ? 'Pinch a button to choose.' : 'Click to choose.'} ${stats.kills} enemies banished.</div>`,
+       <div class="note">${hands ? 'Point and pinch a button.' : 'Click to choose.'}</div>`,
     );
     this.on(s, '#b-again', cb.again);
     this.on(s, '#b-title', cb.title);
+  }
+
+  /** Every spell and its gesture (from the pause menu). */
+  guide(known: Partial<Record<SpellId, number>>, onBack: () => void): void {
+    const rows = (Object.keys(SPELLS) as SpellId[])
+      .map((id) => {
+        const d = SPELLS[id];
+        const k = known[id];
+        return `<div class="guide-row ${k ? '' : 'unknown'}"><span class="glyph">${d.glyph}</span><span><b>${d.name}</b>${k ? '' : ' <i>(not learned)</i>'}<small>${d.how}</small></span><span class="cost">${d.gesture ? (d.mana ? d.mana + ' mana' : 'free') : 'passive'}</span></div>`;
+      })
+      .join('');
+    const s = this.mount(
+      'guide',
+      `<div class="panel">
+        <h2 class="title" style="font-size:28px">Gesture guide</h2>
+        <div class="guide-row"><span class="glyph">✋</span><span><b>Ward</b><small>On the foe's turn: an open palm toward the camera. Raise it just before the blow lands for a Perfect Ward.</small></span><span class="cost">always</span></div>
+        ${rows}
+        <div class="row" style="margin-top:18px"><button class="btn small primary" id="b-back" data-gesture>Back</button></div>
+      </div>`,
+    );
+    this.on(s, '#b-back', onBack);
   }
 
   settings(settings: Settings, onChange: () => void, onBack: () => void): void {
@@ -182,19 +285,18 @@ export class Screens {
     const s = this.mount(
       'settings',
       `<div class="panel">
-        <h2 class="title" style="font-size:24px">SETTINGS</h2>
+        <h2 class="title" style="font-size:28px">Settings</h2>
         <h3>Hands</h3>
-        <div class="field"><span>Aiming hand</span>${seg('s-hand', ['right', 'left'], settings.handedness)}<span></span></div>
-        ${slider('s-sens', 'Aim sensitivity', 0.6, 1.8, 0.05, settings.aimSensitivity)}
-        ${slider('s-assist', 'Aim assist', 0, 1, 0.05, settings.aimAssist)}
+        <div class="field"><span>Casting hand</span>${seg('s-hand', ['right', 'left'], settings.handedness)}<span></span></div>
+        ${slider('s-sens', 'Pointer sensitivity', 0.6, 1.8, 0.05, settings.aimSensitivity)}
         <h3>Gesture thresholds</h3>
         ${slider('s-pon', 'Pinch engage (palm units)', 0.15, 0.6, 0.01, th.pinchOn)}
         ${slider('s-poff', 'Pinch release', 0.2, 0.8, 0.01, th.pinchOff)}
         ${slider('s-ext', 'Finger extended above', 0.4, 0.9, 0.01, th.extend)}
         ${slider('s-curl', 'Finger curled below', 0.1, 0.6, 0.01, th.curl)}
         ${slider('s-hold', 'Pose hold time (ms)', 0, 250, 5, th.holdMs, (v) => v.toFixed(0))}
-        ${slider('s-push', 'Push growth needed', 1.05, 1.6, 0.01, th.pushGrowth)}
-        ${slider('s-raise', 'Fists raised above (0=top)', 0.1, 0.6, 0.01, th.raisedY)}
+        ${slider('s-push', 'Gale push growth', 1.05, 1.6, 0.01, th.pushGrowth)}
+        ${slider('s-raise', 'Hands raised above (0=top)', 0.1, 0.6, 0.01, th.raisedY)}
         <h3>Display &amp; sound</h3>
         <div class="field"><span>Quality</span>${seg('s-q', ['low', 'medium', 'high'], settings.quality)}<span></span></div>
         ${slider('s-vol', 'Volume', 0, 1, 0.05, settings.volume)}
@@ -215,7 +317,6 @@ export class Screens {
       });
     };
     bindSlider('s-sens', (v) => (settings.aimSensitivity = v));
-    bindSlider('s-assist', (v) => (settings.aimAssist = v));
     bindSlider('s-pon', (v) => (th.pinchOn = v));
     bindSlider('s-poff', (v) => (th.pinchOff = v));
     bindSlider('s-ext', (v) => (th.extend = v));

@@ -1,7 +1,7 @@
 // Debug overlay (D): frame timing, tracking stats, per-hand classifier output, and raw vs
 // filtered fingertip dots on screen.
 
-import type { Game } from '../game/game';
+import type { Duel } from '../game/duel';
 import type { InputManager } from '../input/inputManager';
 import type { HandGesture } from '../input/types';
 
@@ -10,6 +10,7 @@ export class DebugOverlay {
   private rawDot: HTMLDivElement;
   private filtDot: HTMLDivElement;
   visible = false;
+  lastGesture = '—';
   private frames = 0;
   private fps = 0;
   private t0 = performance.now();
@@ -48,7 +49,7 @@ export class DebugOverlay {
     }
   }
 
-  update(input: InputManager, game: Game, w: number, h: number, dt: number): void {
+  update(input: InputManager, duel: Duel | null, w: number, h: number, dt: number): void {
     if (!this.visible) return;
     this.acc += dt;
     const p = (n: { x: number; y: number }, el: HTMLDivElement) => {
@@ -72,10 +73,11 @@ export class DebugOverlay {
       `tracking     ${s ? `${s.fps.toFixed(1)} fps  latency ${s.latency.toFixed(0)} ms  infer ${s.inference.toFixed(1)} ms  ${s.delegate}` : 'off'}\n` +
       `labels       ${input.recognizer.labelsSwapped ? 'auto-swapped' : 'as reported'}\n` +
       `${hand('AIM', g.aim)}\n${hand('OFF', g.off)}\n` +
-      `push         pause=${(g.pauseProgress * 100).toFixed(0)}%\n` +
-      `intent       src=${it.source} aim=(${it.aim.x.toFixed(2)}, ${it.aim.y.toFixed(2)}) fire=${it.fireHeld ? 1 : 0} shield=${it.shield ? 1 : 0} focus=${it.focus ? 1 : 0} lost=${it.handLost.toFixed(2)}\n` +
+      `spell holds  ${Object.entries(input.spells.holds).map(([k, v]) => `${k}=${(v * 100).toFixed(0)}%`).join(' ')}  pause=${(g.pauseProgress * 100).toFixed(0)}%\n` +
+      `last gesture ${this.lastGesture}\n` +
+      `intent       src=${it.source} aim=(${it.aim.x.toFixed(2)}, ${it.aim.y.toFixed(2)}) pinch=${it.fireHeld ? 1 : 0} ward=${it.ward ? 1 : 0} holy=${it.holyWard ? 1 : 0} lost=${it.handLost.toFixed(2)}\n` +
       `aim raw/filt (${input.rawAimNdc.x.toFixed(3)}, ${input.rawAimNdc.y.toFixed(3)}) / (${input.filteredAimNdc.x.toFixed(3)}, ${input.filteredAimNdc.y.toFixed(3)})   red=raw green=filtered\n` +
-      `game         mode=${game.mode} wave=${game.wave} enemies=${game.activeEnemyCount()} timeScale=${(game.timeScale * game.handLostScale).toFixed(2)}\n` +
+      `duel         ${duel ? `phase=${duel.phase} turn=${duel.turn} foe=${duel.foe.def.name} ${duel.foe.hp}/${duel.foe.maxHp} you=${duel.player.hp}/${duel.player.maxHp} mana=${duel.player.mana}` : '—'}\n` +
       `recording    ${input.recorder.recording ? `ON (${input.recorder.frameCount} frames)` : 'off (R)'}`;
     this.worst = 0;
   }

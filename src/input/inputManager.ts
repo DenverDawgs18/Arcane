@@ -7,6 +7,7 @@ import { Calibration, type Quad } from './calibration';
 import { GestureRecognizer } from './gestures';
 import type { FrameSource } from './handTracker';
 import { LandmarkRecorder } from './replay';
+import { SpellGestureDetector, type SpellGestureId } from './spellGestures';
 import { emptyIntent, type GestureState, type InputIntent, type LandmarkFrame, type Vec2 } from './types';
 import type { Settings } from '../settings';
 import { storage } from '../settings';
@@ -71,6 +72,7 @@ export class InputManager {
   readonly calibration = new Calibration();
   readonly recorder = new LandmarkRecorder();
   readonly predictor = new ReticlePredictor();
+  readonly spells = new SpellGestureDetector();
   source: FrameSource | null = null;
   /** Called for every raw tracking frame (calibration UI, preview). */
   frameListeners: ((frame: LandmarkFrame, g: GestureState) => void)[] = [];
@@ -85,7 +87,8 @@ export class InputManager {
   private mouseDown = false;
   private mouseMovedAt = -Infinity;
   private keys = new Set<string>();
-  private pendingShock = false;
+  private pendingGestures: SpellGestureId[] = [];
+  private pendingSlot: number | null = null;
   private pendingPause = false;
   private prevFire = false;
   private aimNdc: Vec2 = { x: 0, y: 0 };
@@ -121,7 +124,8 @@ export class InputManager {
       if (e.repeat) return;
       if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
       this.keys.add(e.code);
-      if (e.code === 'KeyE') this.pendingShock = true;
+      const m = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
+      if (m) this.pendingSlot = Number(m[1]);
       if (e.code === 'Escape') this.pendingPause = true;
       if (e.code === 'Space') e.preventDefault();
     });
@@ -152,7 +156,9 @@ export class InputManager {
     const aspect = this.source?.aspect ?? 4 / 3;
     const g = this.recognizer.update(frame, aspect, this.settings.thresholds);
     if (frame.hands.length) this.handsEverSeen = true;
-    if (g.push) this.pendingShock = true;
+    this.spells.update(g, this.settings.thresholds);
+    for (const ev of this.spells.events) this.pendingGestures.push(ev.id);
+    this.spells.events.length = 0;
     if (g.pause) this.pendingPause = true;
     const a = g.aim;
     if (a.present) {
@@ -221,12 +227,15 @@ export class InputManager {
     it.fireHeld = fire;
     this.prevFire = fire;
 
-    const handShield = handsOn && g.off.present && g.off.pose === 'open' && g.off.palmFacing;
-    it.shield = this.keys.has('Space') || handShield;
-    it.focus = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || (handsOn && g.off.present && g.off.pose === 'fist');
-    it.shockwave = this.pendingShock;
+    const hw = handsOn && this.spells.holyWard;
+    it.holyWard = this.keys.has('KeyQ') || hw;
+    it.ward = it.holyWard || this.keys.has('Space') || (handsOn && this.spells.ward);
+    it.gestures.length = 0;
+    it.gestures.push(...this.pendingGestures);
+    this.pendingGestures.length = 0;
+    it.castSlot = this.pendingSlot;
+    this.pendingSlot = null;
     it.pause = this.pendingPause;
-    this.pendingShock = false;
     this.pendingPause = false;
     it.pauseProgress = handsOn ? g.pauseProgress : 0;
 
@@ -249,6 +258,8 @@ export class InputManager {
   /** Clear latched edges (e.g. when switching screens). */
   flushEdges(): void {
     this.pendingPause = false;
-    this.pendingShock = false;
+    this.pendingGestures.length = 0;
+    this.pendingSlot = null;
+    this.spells.reset();
   }
 }

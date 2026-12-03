@@ -1,5 +1,7 @@
 // Automated play-test with headless Chromium (WebGL on) using the mouse/keyboard fallback.
 // Usage: npm run build && npx vite preview --port 4173 &  then  node scripts/playtest.cjs [baseUrl]
+// Plays the training duel and the first duels of a run (casting by number keys, warding with
+// Space timed to the ward ring), picks rewards, then jumps to later acts for screenshots.
 // Writes screenshots to ./screenshots and fails loudly on console errors.
 
 const { chromium } = require('playwright');
@@ -25,189 +27,164 @@ async function main() {
   const state = () =>
     page.evaluate(() => {
       const a = window.__arcane;
-      const g = a.game;
-      return { app: a.state, mode: g.mode, step: g.tutorialStep, wave: g.wave, score: g.score, kills: g.kills, health: g.health, enemies: g.activeEnemyCount(), boss: g.boss ? g.boss.bossState : null };
+      const d = a.duel;
+      return {
+        app: a.state,
+        phase: d ? d.phase : null,
+        turn: d ? d.turn : 0,
+        foe: d ? `${d.foe.def.name} ${d.foe.hp}/${d.foe.maxHp}` : null,
+        hp: d ? d.player.hp : null,
+        mana: d ? d.player.mana : null,
+        allowed: d && d.allowed ? d.allowed.join(',') : null,
+        impactIn: d && d.nextImpact ? d.nextImpact.at - d.time : null,
+        step: a.run ? a.run.step : -1,
+      };
     });
+  const shot = async (name) => {
+    await page.screenshot({ path: `${OUT}/${name}.png` });
+    console.log('  📸', name);
+  };
+  const log = async (label) => console.log(label, JSON.stringify(await state()));
 
-  // Aim at the best enemy on screen (the one nearest the centre / closest) and return its screen position.
-  const targetPos = () =>
-    page.evaluate(() => {
-      const a = window.__arcane;
-      const out = { x: 0, y: 0 };
-      let best = null;
-      let bestD = Infinity;
-      for (const e of a.game.enemies) {
-        if (!e.active || e.z > -4) continue;
-        if (e.kind === 'boss') {
-          if (e.weakOpen > 0.3) {
-            for (let i = 0; i < 3; i++) {
-              if (e.weakHp[i] <= 0) continue;
-              if (a.renderer.weakPointScreen(a.game, e, i, out)) return { x: out.x, y: out.y };
-            }
-          }
-          continue;
-        }
-        if (!a.renderer.enemyScreen(e, out)) continue;
-        const d = -e.z; // nearest first
-        if (d < bestD) {
-          bestD = d;
-          best = { x: out.x, y: out.y };
-        }
-      }
-      return best;
-    });
-
-  const shoot = async (n, hold = 0) => {
-    for (let i = 0; i < n; i++) {
-      const p = await targetPos();
-      if (p && p.x > 0 && p.y > 0 && p.x < 1280 && p.y < 720) {
-        await page.mouse.move(p.x, p.y, { steps: 3 });
-        await page.mouse.down();
-        await sleep(hold || 30);
-        await page.mouse.up();
-      } else await sleep(60);
-      await sleep(110);
+  // Ward with perfect timing: hold Space from ~0.25 s before each impact.
+  let spaceDown = false;
+  const wardTick = async () => {
+    const s = await state();
+    const want = s.phase === 'foe' && s.impactIn !== null && s.impactIn < 0.25;
+    if (want && !spaceDown) {
+      await page.keyboard.down('Space');
+      spaceDown = true;
+    } else if (!want && spaceDown && (s.impactIn === null || s.impactIn > 0.3)) {
+      await page.keyboard.up('Space');
+      spaceDown = false;
     }
+    return s;
   };
 
-  console.log('→ title');
-  await page.goto(BASE);
-  await sleep(2500);
-  await page.screenshot({ path: `${OUT}/01-title.png` });
+  /** Play the current duel to the end. `pick(state)` returns the key to press on our turn. */
+  const playDuel = async (pick, shots = {}) => {
+    const t0 = Date.now();
+    let lastTurn = -1;
+    while (Date.now() - t0 < 180000) {
+      const s = await wardTick();
+      if (s.app !== 'duel') return s;
+      if (shots.foe && s.phase === 'foe' && s.impactIn !== null && s.impactIn < 0.6 && s.impactIn > 0.3) {
+        await shot(shots.foe);
+        shots.foe = null;
+      }
+      if (s.phase === 'player' && s.turn !== lastTurn) {
+        lastTurn = s.turn;
+        await sleep(350);
+        if (shots.player) {
+          await shot(shots.player);
+          shots.player = null;
+        }
+        await page.keyboard.press(pick(s));
+        if (shots.cast) {
+          await sleep(380);
+          await shot(shots.cast);
+          shots.cast = null;
+        }
+      }
+      if (shots.victory && (s.phase === 'victory' || s.phase === 'defeat')) {
+        await sleep(900);
+        await shot(shots.victory);
+        shots.victory = null;
+      }
+      await sleep(25);
+    }
+    throw new Error('duel did not finish');
+  };
 
-  console.log('→ start mouse & keyboard (training)');
+  console.log('▶ title');
+  await page.goto(BASE, { waitUntil: 'networkidle' });
+  await page.evaluate(() => localStorage.clear());
+  await page.reload({ waitUntil: 'networkidle' });
+  await sleep(1500);
+  await shot('01-title');
+
+  console.log('▶ keyboard → training encounter');
   await page.click('#b-kb');
-  await sleep(1800);
-  console.log(await state());
-  await page.mouse.move(640, 360);
-  await page.screenshot({ path: `${OUT}/02-training-aim.png` });
-
-  // Step 1: aim + fire until a dummy dies
-  for (let i = 0; i < 30 && (await state()).step === 'aim'; i++) await shoot(1);
-  console.log('after aim step', await state());
-
-  // Step 2: shield
-  await sleep(600);
-  await page.keyboard.down('Space');
-  await sleep(500);
-  await page.screenshot({ path: `${OUT}/03-training-shield.png` });
-  await page.keyboard.up('Space');
-  await sleep(300);
-  console.log('after shield', await state());
-
-  // Step 3: focus
-  await page.keyboard.down('Shift');
-  await sleep(900);
-  await page.screenshot({ path: `${OUT}/04-training-focus.png` });
-  await page.keyboard.up('Shift');
-  await sleep(300);
-  console.log('after focus', await state());
-
-  // Step 4: shockwave
-  await sleep(1500);
-  await page.screenshot({ path: `${OUT}/05-training-shockwave-ready.png` });
-  await page.keyboard.press('KeyE');
-  await sleep(250);
-  await page.screenshot({ path: `${OUT}/06-shockwave.png` });
-  await sleep(1500);
-  console.log('after shockwave', await state());
-
-  // Into wave 1
-  for (let i = 0; i < 40 && (await state()).mode !== 'waves'; i++) await sleep(150);
-  console.log('wave start', await state());
-  await sleep(2500);
-  for (let round = 0; round < 6; round++) {
-    await shoot(12);
-    if (round === 2) {
-      for (let i = 0; i < 30 && (await state()).enemies < 6; i++) await sleep(150);
-      await shoot(2);
-      await page.screenshot({ path: `${OUT}/07-gameplay.png` });
-    }
-  }
-  // A charged shot
-  await shoot(1, 1200);
-  await sleep(120);
-  await page.screenshot({ path: `${OUT}/08-gameplay-charged.png` });
-  console.log('wave 1 progress', await state());
-  await page.keyboard.press('Escape');
-  await sleep(400);
-  await page.screenshot({ path: `${OUT}/09-pause.png` });
-  await page.keyboard.press('Escape');
-  await sleep(300);
-
-  // Boss
-  console.log('→ boss (wave 5)');
-  await page.goto(BASE + '?wave=5');
-  await sleep(1500);
-  await page.mouse.move(640, 300);
-  for (let i = 0; i < 60; i++) {
-    const s = await state();
-    if (s.boss === 'expose') break;
-    const orbsNear = await page.evaluate(() => window.__arcane.game.orbs.some((o) => o.active && o.z > -25));
-    if (s.boss === 'volley' || orbsNear) {
-      await page.keyboard.down('Space');
-      await sleep(200);
-    } else await page.keyboard.up('Space');
-    await shoot(1);
-  }
-  await page.keyboard.up('Space');
-  await sleep(500);
-  await shoot(4);
-  await page.screenshot({ path: `${OUT}/10-boss.png` });
-  for (let i = 0; i < 80; i++) {
-    const s = await state();
-    if (s.boss === 'volleyTelegraph') {
-      await sleep(900);
-      await page.screenshot({ path: `${OUT}/11-boss-volley.png` });
-      await page.keyboard.down('Space');
-      await sleep(1600);
-      await page.screenshot({ path: `${OUT}/12-boss-shield.png` });
-      await page.keyboard.up('Space');
-      break;
-    }
-    await shoot(1);
-  }
-  console.log('boss', await state());
-
-  // Game over screen: drain health quickly via the console for a screenshot.
-  await page.evaluate(() => {
-    window.__arcane.game.health = 1;
-  });
-  for (let i = 0; i < 60 && (await state()).app !== 'gameover'; i++) await sleep(200);
-  await sleep(600);
-  await page.screenshot({ path: `${OUT}/13-gameover.png` });
-  console.log('end', await state());
-
-  // Replay mode: synthetic landmark recording through the real gesture pipeline.
-  console.log('→ replay');
-  await page.goto(BASE + '?replay=recordings/demo.json&autostart');
   await sleep(1200);
-  await page.click('#b-hands');
-  await sleep(9000);
-  const rs = await page.evaluate(() => {
-    const a = window.__arcane;
-    return { app: a.state, mode: a.game.mode, step: a.game.tutorialStep, kills: a.game.kills, aim: a.input.gesture.aim.pose, off: a.input.gesture.off.pose, src: a.input.intent.source };
-  });
-  console.log('replay', rs);
-  await page.screenshot({ path: `${OUT}/14-replay.png` });
-  await page.keyboard.press('KeyD');
-  await sleep(500);
-  await page.screenshot({ path: `${OUT}/15-debug-overlay.png` });
-  await page.keyboard.press('KeyD');
-
-  console.log('→ settings');
-  await page.goto(BASE);
+  await shot('02-encounter-training');
+  await page.keyboard.press('Enter');
+  await sleep(2600);
+  await log('training start');
+  const trainingEnd = await playDuel((s) => (s.allowed === 'meditate' ? '2' : '1'), { player: '03-training-turn', foe: '04-training-ward' });
+  await log('after training');
+  if (trainingEnd.app !== 'encounter') throw new Error('training did not lead into the run: ' + trainingEnd.app);
   await sleep(800);
-  await page.click('#b-settings');
-  await sleep(400);
-  await page.screenshot({ path: `${OUT}/16-settings.png` });
+  await shot('05-encounter-act1');
 
-  await browser.close();
-  if (errors.length) {
-    console.error('CONSOLE ERRORS:\n' + errors.join('\n'));
-    process.exit(1);
+  // Duel 1 of the run
+  await page.keyboard.press('Enter');
+  await sleep(2400);
+  let s = await playDuel((st) => (st.mana >= 5 && st.allowed === null ? '1' : '1'), { player: '06-duel1', cast: '07-firebolt', foe: '08-foe-attack', victory: '09-victory' });
+  await log('after duel 1');
+  if (s.app !== 'reward') throw new Error('expected the reward screen, got ' + s.app);
+  await sleep(700);
+  await shot('10-reward');
+  await page.keyboard.press('1');
+  await sleep(700);
+  await shot('11-learned');
+  await page.keyboard.press('Enter');
+  await sleep(1000);
+
+  // Duel 2: use whichever spell is in slot 3 when we can afford it, else Firebolt / Meditate.
+  await page.keyboard.press('Enter');
+  await sleep(2400);
+  s = await playDuel((st) => (st.mana >= 2 ? '3' : st.mana === 0 ? '2' : '1'), { cast: '12-new-spell' });
+  await log('after duel 2');
+
+  // Jump to later acts for visuals (dev shortcut).
+  for (const [stage, name] of [[2, '13-troll'], [3, '14-crypt'], [5, '15-lich'], [6, '16-castle'], [8, '17-wyrm']]) {
+    await page.goto(`${BASE}?stage=${stage}&seed=7`, { waitUntil: 'networkidle' });
+    await sleep(1500);
+    await shot(`${name}-encounter`);
+    await page.keyboard.press('Enter');
+    await sleep(2300);
+    const st = await state();
+    // cast the strongest affordable spell for a VFX shot
+    await page.keyboard.press(st.mana >= 2 ? '3' : '1');
+    await sleep(450);
+    await shot(`${name}-cast`);
+    // and wait for the foe's attack
+    const t0 = Date.now();
+    while (Date.now() - t0 < 12000) {
+      const x = await state();
+      if (x.phase === 'foe' && x.impactIn !== null && x.impactIn < 0.5) break;
+      await sleep(30);
+    }
+    await shot(`${name}-attack`);
   }
-  console.log('OK');
+
+  console.log('▶ pause menu + guide');
+  await page.keyboard.press('Escape');
+  await sleep(400);
+  await shot('18-pause');
+
+  console.log('▶ replay mode: the demo recording plays the training duel through the real gesture pipeline');
+  await page.goto(`${BASE}?replay=recordings/demo.json&autostart`, { waitUntil: 'networkidle' });
+  await page.evaluate(() => localStorage.clear());
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.keyboard.press('KeyC'); // camera preview on
+  await page.click('#b-hands');
+  const t0 = Date.now();
+  let hurt = false;
+  while (Date.now() - t0 < 30000) {
+    const st = await state();
+    if (st.app === 'duel' && st.foe && !st.foe.startsWith('Straw Effigy 18/')) hurt = true;
+    if (hurt && st.phase === 'foe') break;
+    await sleep(100);
+  }
+  if (!hurt) throw new Error('replay did not cast a spell: ' + JSON.stringify(await state()));
+  await sleep(1200);
+  await shot('19-replay');
+  await log('replay');
+
+  console.log(errors.length ? `✖ console errors:\n${errors.join('\n')}` : '✔ no console errors');
+  await browser.close();
+  if (errors.length) process.exit(1);
 }
 
 main().catch((e) => {

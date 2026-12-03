@@ -1,3 +1,4 @@
+import type { SpellGestureId } from './spellGestures';
 // Shared input types. The game only ever sees `InputIntent`; landmarks stay inside src/input.
 
 export interface Vec2 {
@@ -89,24 +90,27 @@ export type InputSource = 'none' | 'hands' | 'mouse';
 
 /** Everything the game is allowed to know about the player's input, per render frame. */
 export interface InputIntent {
-  /** Reticle in NDC (-1..1, y up). */
+  /** Pointer in NDC (-1..1, y up): the pinch cursor for menus and the spellbook. */
   aim: Vec2;
   /** Whether the aim is actively driven right now (hand visible / mouse in window). */
   aimActive: boolean;
   source: InputSource;
+  /** Pointer "click" (mouse button or hand pinch) — menus only. */
   fireHeld: boolean;
-  /** Edge: fire started this frame. */
   firePressed: boolean;
-  /** Edge: fire released this frame. */
   fireReleased: boolean;
-  shield: boolean;
-  focus: boolean;
-  /** Edge. */
-  shockwave: boolean;
+  /** Spell gestures recognized since the last poll (edges). */
+  gestures: SpellGestureId[];
+  /** Spellbook slot chosen by keyboard (1-based), edge. */
+  castSlot: number | null;
+  /** Ward: an open palm facing the camera (or Space held). */
+  ward: boolean;
+  /** Holy ward: both palms (or Q held). */
+  holyWard: boolean;
   /** Edge. */
   pause: boolean;
   pauseProgress: number;
-  /** 0 = all good, 1 = all hands lost. Used to slow time instead of punishing. */
+  /** 0 = all good, 1 = all hands lost. */
   handLost: number;
   aimHandLost: boolean;
   offHandLost: boolean;
@@ -120,9 +124,10 @@ export function emptyIntent(): InputIntent {
     fireHeld: false,
     firePressed: false,
     fireReleased: false,
-    shield: false,
-    focus: false,
-    shockwave: false,
+    gestures: [],
+    castSlot: null,
+    ward: false,
+    holyWard: false,
     pause: false,
     pauseProgress: 0,
     handLost: 0,

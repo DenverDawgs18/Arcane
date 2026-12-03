@@ -17,7 +17,7 @@ const FinalShader = {
     uFlash: { value: 0 },
     uFlashColor: { value: new THREE.Color(1, 0.1, 0.2) },
     uTime: { value: 0 },
-    uGrain: { value: 0.012 },
+    uGrain: { value: 0.02 },
     uDesat: { value: 0 },
     uLost: { value: 0 },
   },
@@ -50,7 +50,7 @@ const FinalShader = {
       float vig = smoothstep(0.95, 0.2, r2 * (1.6 + uLost * 1.2) * uVignette);
       col *= mix(0.25, 1.0, vig);
       // edge-weighted colour flash (damage = red, shockwave = white-violet)
-      col += uFlashColor * uFlash * (0.25 + r2 * 2.2);
+      col = mix(col, col * 0.6 + uFlashColor * 0.5, uFlash * clamp(0.15 + r2 * 2.4, 0.0, 1.0));
       col += (hash(vUv * 900.0 + uTime) - 0.5) * uGrain;
       gl_FragColor = vec4(col, 1.0);
     }
@@ -67,7 +67,7 @@ export class PostFX {
     const size = renderer.getSize(new THREE.Vector2());
     this.composer = new EffectComposer(renderer);
     this.composer.addPass(new RenderPass(scene, camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.95, 0.5, 0.2);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.6, 0.45, 0.55);
     this.composer.addPass(this.bloom);
     this.final = new ShaderPass(FinalShader);
     this.composer.addPass(this.final);
@@ -76,7 +76,7 @@ export class PostFX {
 
   setQuality(q: Quality): void {
     this.bloom.enabled = q !== 'low';
-    this.bloom.strength = q === 'high' ? 0.95 : 0.8;
+    this.bloom.strength = q === 'high' ? 0.6 : 0.5;
     this.enabled = true;
   }
 

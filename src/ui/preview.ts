@@ -40,12 +40,12 @@ export function drawHands(
     }
     ctx.drawImage(video, sx, sy, sw, sh, 0, 0, w, h);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = `rgba(5,3,11,${opts.dimVideo ?? 0.35})`;
+    ctx.fillStyle = `rgba(12,8,4,${opts.dimVideo ?? 0.35})`;
     ctx.fillRect(0, 0, w, h);
   } else {
-    ctx.fillStyle = '#07041a';
+    ctx.fillStyle = '#140e08';
     ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = 'rgba(155,92,255,0.15)';
+    ctx.strokeStyle = 'rgba(201,160,64,0.15)';
     ctx.lineWidth = 1;
     for (let x = 0; x < w; x += 20) {
       ctx.beginPath();
@@ -67,7 +67,7 @@ export function drawHands(
   const lw = opts.lineWidth ?? 2;
   for (const hand of frame.hands) {
     const role = roleOf(hand, gesture, aimHandLabel);
-    const color = role === 'aim' ? '#35f2ff' : '#ff3df0';
+    const color = role === 'aim' ? '#ffd27a' : '#8ad8ff';
     const px = (i: number) => (1 - hand.landmarks[i][0]) * w;
     const py = (i: number) => hand.landmarks[i][1] * h;
     ctx.strokeStyle = color;
@@ -110,7 +110,7 @@ function drawLabel(ctx: CanvasRenderingContext2D, x: number, y: number, g: HandG
   ctx.font = `600 ${size}px ui-monospace, Menlo, monospace`;
   const tw = ctx.measureText(text).width;
   const bx = Math.max(2, Math.min(ctx.canvas.width - tw - 10, x - tw / 2 - 4));
-  ctx.fillStyle = 'rgba(5,3,11,0.75)';
+  ctx.fillStyle = 'rgba(12,8,4,0.75)';
   ctx.fillRect(bx, y, tw + 8, size + 6);
   ctx.fillStyle = color;
   ctx.fillText(text, bx + 4, y + size);

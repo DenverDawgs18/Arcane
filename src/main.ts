@@ -1,31 +1,36 @@
-// App shell: screen flow (title → raise hands → calibrate → training → waves), the main loop,
-// and wiring between input, simulation, renderer, audio and UI.
+// App shell: screen flow (title → raise hands → calibrate → training → run of duels), the main
+// loop, and wiring between input, the duel, renderer, audio and UI.
 
 import './ui/style.css';
 import { AudioEngine } from './audio/audio';
-import { Game } from './game/game';
+import { Duel, type DuelInput } from './game/duel';
+import { ACTS, TRAINING_FOE } from './game/foes';
+import { newPlayer, Run, type Reward } from './game/run';
+import { SPELLS, type SpellId } from './game/spells';
 import { CalibrationSession } from './input/calibrationSession';
 import { WebcamTracker } from './input/handTracker';
 import { InputManager } from './input/inputManager';
 import { loadRecording, ReplaySource } from './input/replay';
+import type { InputIntent } from './input/types';
 import { GameRenderer } from './render/renderer';
 import { loadHighScore, loadSettings, saveHighScore, saveSettings, storage } from './settings';
 import { DebugOverlay } from './ui/debug';
-import { Hud } from './ui/hud';
+import { Hud, spellbookOrder } from './ui/hud';
 import { CameraPreview, drawHands } from './ui/preview';
 import { Screens } from './ui/screens';
 
-type AppState = 'title' | 'raise' | 'calibrate' | 'play' | 'paused' | 'settings' | 'gameover';
+type AppState = 'title' | 'raise' | 'calibrate' | 'encounter' | 'duel' | 'paused' | 'reward' | 'learned' | 'runover' | 'settings' | 'guide';
 
 const params = new URLSearchParams(location.search);
 const replayParam = params.get('replay');
-const startWaveParam = Number(params.get('wave') ?? 0);
+const stageParam = params.has('stage') ? Number(params.get('stage')) : null;
+const TRAINED = 'arcane.trained.v2';
+const RUNS = 'arcane.runs';
 
 class App {
   settings = loadSettings();
   canvas = document.getElementById('game') as HTMLCanvasElement;
   renderer = new GameRenderer(this.canvas);
-  game = new Game({ aimAssist: this.settings.aimAssist });
   input = new InputManager(this.settings, document.body);
   audio = new AudioEngine();
   hud = new Hud(document.getElementById('hud')!);
@@ -33,25 +38,28 @@ class App {
   preview = new CameraPreview();
   debug = new DebugOverlay();
   state: AppState = 'title';
+  run: Run | null = null;
+  duel: Duel | null = null;
   private last = performance.now();
-  private highScore = loadHighScore();
   private trackingStarted = false;
   private keyboardMode = false;
   private raiseUi: ReturnType<Screens['raise']> | null = null;
   private calUi: ReturnType<Screens['calibrate']> | null = null;
   private cal: CalibrationSession | null = null;
   private bothSeenFor = 0;
-  private afterCalibrate: 'tutorial' | 'resume' = 'tutorial';
-  private gameOverShown = false;
+  private afterCalibrate: 'start' | 'resume' = 'start';
+  private overAt = -1;
   private hoverBtn: HTMLElement | null = null;
-  private wasCharging = false;
   private settingsReturn: AppState = 'title';
-  private musicOn = true;
   private toastTimer = 0;
   private toastEl: HTMLDivElement | null = null;
+  private cursor: HTMLDivElement;
+  private pendingRewards: Reward[] = [];
+  private training = false;
+  private lostFor = 0;
+  private best = loadHighScore();
 
   constructor() {
-    this.hud.bestScore = this.highScore;
     this.renderer.setQuality(this.settings.quality);
     this.onResize();
     window.addEventListener('resize', () => this.onResize());
@@ -62,22 +70,23 @@ class App {
     const unlock = () => this.audio.unlock();
     window.addEventListener('pointerdown', unlock);
     window.addEventListener('keydown', unlock);
+    this.cursor = document.createElement('div');
+    this.cursor.id = 'cursor';
+    this.cursor.className = 'hidden';
+    document.body.append(this.cursor);
 
-    if (startWaveParam > 0) {
-      // Dev shortcut: ?wave=N jumps straight into the waves with mouse & keyboard.
+    if (stageParam !== null) {
+      // Dev shortcut: ?stage=N (0–8) jumps into a run at that encounter with mouse & keyboard.
       this.keyboardMode = true;
       this.input.handsEnabled = false;
-      this.startRun(startWaveParam);
+      this.startRun(stageParam);
     } else this.showTitle();
 
     requestAnimationFrame((t) => this.frame(t));
   }
 
   private onResize(): void {
-    const w = window.innerWidth, h = window.innerHeight;
-    this.renderer.resize(w, h);
-    this.game.fov = this.renderer.camera.fov;
-    this.game.aspect = w / h;
+    this.renderer.resize(window.innerWidth, window.innerHeight);
   }
 
   private toast(text: string): void {
@@ -100,9 +109,8 @@ class App {
     } else if (e.code === 'KeyD') {
       this.debug.setVisible(!this.debug.visible);
     } else if (e.code === 'KeyM') {
-      this.musicOn = !this.musicOn;
-      this.audio.setMusic(this.musicOn);
-      this.toast(this.musicOn ? 'Music on' : 'Music off');
+      this.audio.setMusic(!this.audio.musicEnabled);
+      this.toast(this.audio.musicEnabled ? 'Music on' : 'Music off');
     } else if (e.code === 'KeyR' && !e.repeat) {
       const rec = this.input.recorder;
       if (rec.recording) {
@@ -113,30 +121,35 @@ class App {
         rec.start();
         this.preview.setRecording('● REC');
         this.toast('Recording landmarks… press R to stop and save');
-      } else this.toast('No hand tracking running: start "Play with your hands" first');
+      } else this.toast('No hand tracking running: choose "Begin with your hands" first');
+    } else if ((e.code === 'Enter' || e.code === 'NumpadEnter') && (this.state === 'encounter' || this.state === 'learned')) {
+      (this.screens.root.querySelector('#b-go') as HTMLElement | null)?.click();
     }
   }
 
   private syncPreviewVisibility(): void {
-    const show = this.settings.showCamera && this.trackingStarted && (this.state === 'play' || this.state === 'paused' || this.state === 'calibrate');
+    const show = this.settings.showCamera && this.trackingStarted && ['duel', 'paused', 'calibrate', 'encounter', 'reward'].includes(this.state);
     this.preview.setVisible(show);
   }
 
   // -------------------------------------------------------------------------------------------
-  // Screens
+  // Screens & flow
   // -------------------------------------------------------------------------------------------
 
   private setState(s: AppState): void {
     this.state = s;
-    this.hud.show(s === 'play' || s === 'paused' || s === 'gameover');
+    this.hud.show(s === 'duel' || s === 'paused');
     this.syncPreviewVisibility();
     this.input.flushEdges();
-    this.canvas.style.cursor = s === 'play' ? 'none' : 'default';
+    this.audio.setMood(s === 'duel' ? 'duel' : s === 'runover' && !this.run?.finished ? 'off' : 'calm');
   }
 
   showTitle(): void {
-    this.game.mode = 'idle';
-    this.clearWorld();
+    this.run = null;
+    this.duel = null;
+    this.renderer.setScene('village');
+    this.renderer.setFoe(null);
+    this.hud.reset();
     this.setState('title');
     this.screens.title(
       {
@@ -145,26 +158,17 @@ class App {
         settings: () => this.openSettings('title'),
         training: () => (this.trackingStarted ? this.startTraining() : this.beginKeyboard(true)),
       },
-      this.highScore,
+      { best: this.best, runs: Number(storage.get(RUNS) ?? 0) },
       replayParam,
     );
-  }
-
-  private clearWorld(): void {
-    for (const e of this.game.enemies) e.active = false;
-    for (const b of this.game.bolts) b.active = false;
-    for (const o of this.game.orbs) o.active = false;
-    this.renderer.particles.clear();
-    this.hud.clearDamage();
-    this.hud.setTutorial(null, this.keyboardMode);
   }
 
   private beginKeyboard(training: boolean): void {
     this.audio.unlock();
     this.keyboardMode = true;
     this.input.handsEnabled = false;
-    if (training || !storage.get('arcane.trained')) this.startTraining();
-    else this.startRun(1);
+    if (training || !storage.get(TRAINED)) this.startTraining();
+    else this.startRun(0);
   }
 
   private async beginHands(): Promise<void> {
@@ -198,9 +202,9 @@ class App {
         return;
       }
       const tr = new WebcamTracker();
-      status('Requesting camera… (allow access in the browser prompt)');
+      status('Requesting the camera… (allow access in the browser prompt)');
       await tr.startCamera();
-      status('Camera on. Loading hand tracking model…');
+      status('Camera on. Loading the hand tracking model…');
       await tr.loadModel((m) => status(m));
       this.input.setSource(tr);
       tr.start();
@@ -213,7 +217,7 @@ class App {
     }
   }
 
-  private startCalibration(after: 'tutorial' | 'resume'): void {
+  private startCalibration(after: 'start' | 'resume'): void {
     this.afterCalibrate = after;
     this.cal = new CalibrationSession();
     this.setState('calibrate');
@@ -225,42 +229,72 @@ class App {
       if (!session.done) session.finish();
       if (session.measured >= 2) {
         this.input.saveCalibration(session.quad);
-        this.toast(`Aim calibrated (${session.measured}/4 corners measured)`);
-      } else this.toast('Calibration skipped: using ' + (this.input.hasSavedCalibration ? 'saved' : 'default') + ' aim box');
+        this.toast(`Pointer calibrated (${session.measured}/4 corners measured)`);
+      } else this.toast('Calibration skipped: using the ' + (this.input.hasSavedCalibration ? 'saved' : 'default') + ' pointer box');
     }
     this.cal = null;
     this.calUi = null;
-    if (this.afterCalibrate === 'resume' && this.game.mode !== 'idle') {
-      this.afterCalibrate = 'tutorial';
-      this.resume();
+    if (this.afterCalibrate === 'resume' && this.duel) {
+      this.afterCalibrate = 'start';
+      this.pause();
       return;
     }
-    if (!storage.get('arcane.trained') || params.has('autostart')) this.startTraining();
-    else this.startRun(1);
+    if (!storage.get(TRAINED) || params.has('autostart')) this.startTraining();
+    else this.startRun(0);
   }
 
   private startTraining(): void {
-    this.clearWorld();
-    this.screens.hide();
-    this.game.tun.aimAssist = this.settings.aimAssist;
-    this.game.startTutorial();
-    this.gameOverShown = false;
-    this.setState('play');
+    this.training = true;
+    this.run = null;
+    this.renderer.setScene('village');
+    this.showEncounter();
   }
 
-  private startRun(wave: number): void {
-    this.clearWorld();
+  private startRun(stage = 0): void {
+    this.training = false;
+    this.run = new Run(params.has('seed') ? Number(params.get('seed')) : Date.now());
+    if (params.get('spells') === 'all') for (const s of Object.keys(SPELLS) as SpellId[]) this.run.player.spells[s] = 1;
+    // Dev: skipping ahead grants a few spells so later foes are testable.
+    for (let i = 0; i < Math.min(stage, 8); i++) {
+      this.run.step++;
+      const r = this.run.offerRewards()[0];
+      if (r) this.run.applyReward(r);
+    }
+    this.showEncounter();
+  }
+
+  private showEncounter(): void {
+    const enc = this.run?.current ?? null;
+    const foe = enc ? enc.foe : TRAINING_FOE;
+    this.renderer.setScene(enc ? ACTS[enc.act].scene : 'village');
+    this.renderer.setFoe(foe);
+    this.duel = null;
+    this.hud.reset();
+    this.setState('encounter');
+    this.screens.encounter(foe, enc ? enc.act : null, enc ? enc.index : 0, () => this.startDuel(), !this.keyboardMode);
+    // Replays can't aim at buttons reliably: ?autostart begins each duel on its own.
+    if (params.has('autostart')) setTimeout(() => this.state === 'encounter' && this.startDuel(), 1500);
+  }
+
+  private startDuel(): void {
+    const enc = this.run?.current ?? null;
+    let player;
+    if (this.run) {
+      this.run.prepareDuel();
+      player = this.run.player;
+    } else player = newPlayer();
+    const foe = enc ? enc.foe : TRAINING_FOE;
+    this.duel = new Duel(player, foe, { power: enc && this.run ? this.run.power(enc) : 1, tutorial: this.training });
+    this.overAt = -1;
     this.screens.hide();
-    this.game.tun.aimAssist = this.settings.aimAssist;
-    this.game.startWaves(wave);
-    this.gameOverShown = false;
-    this.setState('play');
+    this.hud.reset();
+    this.setState('duel');
+    this.hud.showBanner(foe.name, foe.title, foe.boss ? 'boss' : '');
   }
 
   private pause(): void {
-    if (this.state !== 'play' || this.game.mode === 'gameover') return;
-    this.audio.cancelCharge();
-    this.audio.setShield(false);
+    if (!this.duel || (this.state !== 'duel' && this.state !== 'calibrate' && this.state !== 'settings' && this.state !== 'guide')) return;
+    this.audio.setWard(false);
     this.setState('paused');
     this.screens.pause(
       {
@@ -268,7 +302,11 @@ class App {
         recalibrate: () => this.startCalibration('resume'),
         settings: () => this.openSettings('paused'),
         quit: () => this.showTitle(),
-        skipTraining: this.game.mode === 'tutorial' ? () => { this.game.skipTutorial(); this.resume(); } : undefined,
+        skipTraining: this.training ? () => this.finishTraining() : undefined,
+        spellbook: () => {
+          this.setState('guide');
+          this.screens.guide(this.duel!.player.spells, () => this.pause());
+        },
       },
       !this.keyboardMode,
     );
@@ -276,7 +314,7 @@ class App {
 
   private resume(): void {
     this.screens.hide();
-    this.setState('play');
+    this.setState('duel');
     this.last = performance.now();
   }
 
@@ -288,31 +326,67 @@ class App {
       () => {
         saveSettings(this.settings);
         this.input.applySettings();
-        this.game.tun.aimAssist = this.settings.aimAssist;
         this.audio.setVolume(this.settings.volume);
         if (this.renderer.quality !== this.settings.quality) this.renderer.setQuality(this.settings.quality);
       },
       () => {
-        if (this.settingsReturn === 'paused') {
-          this.state = 'play';
-          this.pause();
-        } else this.showTitle();
+        if (this.settingsReturn === 'paused') this.pause();
+        else this.showTitle();
       },
     );
   }
 
-  private showGameOver(): void {
-    const g = this.game;
-    const newBest = g.score > this.highScore;
-    if (newBest) {
-      this.highScore = g.score;
-      saveHighScore(g.score);
-      this.hud.bestScore = g.score;
+  private finishTraining(): void {
+    storage.set(TRAINED, '1');
+    this.toast('Training complete. Your first run begins.');
+    this.startRun(0);
+  }
+
+  private duelOver(): void {
+    const d = this.duel!;
+    if (this.training) {
+      if (d.phase === 'victory') this.finishTraining();
+      else this.startTraining();
+      return;
     }
-    this.setState('gameover');
-    this.screens.gameOver(
-      { score: g.score, best: this.highScore, wave: g.wave, kills: g.kills, multiplier: g.bestMultiplier, newBest },
-      { again: () => this.startRun(1), title: () => this.showTitle() },
+    const run = this.run!;
+    if (d.phase === 'defeat') {
+      this.endRun(false, d.foe.def.name);
+      return;
+    }
+    const rewards = run.winDuel();
+    this.best = Math.max(this.best, run.wins);
+    saveHighScore(this.best);
+    if (!rewards.length) {
+      this.endRun(true, d.foe.def.name);
+      return;
+    }
+    this.pendingRewards = rewards;
+    this.setState('reward');
+    this.renderer.setFoe(null);
+    this.screens.reward(rewards, run.player.spells, run.player, (r) => this.pickReward(r), !this.keyboardMode);
+  }
+
+  private pickReward(r: Reward): void {
+    const run = this.run!;
+    run.applyReward(r);
+    this.audio.chime();
+    this.pendingRewards = [];
+    if (r.kind === 'learn' || r.kind === 'upgrade') {
+      this.setState('learned');
+      this.screens.learned(r.spell, run.player.spells[r.spell]!, () => this.showEncounter());
+    } else this.showEncounter();
+  }
+
+  private endRun(won: boolean, foe: string): void {
+    const run = this.run!;
+    storage.set(RUNS, String(Number(storage.get(RUNS) ?? 0) + 1));
+    this.setState('runover');
+    if (won) this.audio.fanfare();
+    this.screens.runOver(
+      won,
+      { wins: run.wins, spells: spellbookOrder(run.player.spells).concat(run.player.spells.holyWard ? ['holyWard'] : []), foe, time: run.time },
+      { again: () => this.startRun(0), title: () => this.showTitle() },
       !this.keyboardMode,
     );
   }
@@ -321,52 +395,68 @@ class App {
   // Main loop
   // -------------------------------------------------------------------------------------------
 
+  private duelInput(intent: InputIntent): DuelInput {
+    let cast: SpellId | null = this.hud.clicked;
+    this.hud.clicked = null;
+    if (!cast && intent.castSlot && this.duel) {
+      cast = spellbookOrder(this.duel.player.spells)[intent.castSlot - 1] ?? null;
+    }
+    return { gestures: intent.gestures, castSpell: cast, ward: intent.ward, holyWard: intent.holyWard };
+  }
+
   private frame(now: number): void {
     requestAnimationFrame((t) => this.frame(t));
     const dt = Math.min(0.1, (now - this.last) / 1000);
     this.last = now;
     this.debug.tick(dt);
     const intent = this.input.poll(now);
-    const g = this.game;
+    if (intent.gestures.length) this.debug.lastGesture = intent.gestures.join(', ');
+    const d = this.duel;
 
-    if (this.state === 'play') {
+    if (this.state === 'duel' && d) {
       if (intent.pause) this.pause();
-      else g.update(dt, intent);
+      else {
+        d.update(dt, this.duelInput(intent));
+        if (this.run && !d.over) this.run.time += dt;
+      }
     } else if (this.state === 'paused' && intent.pause) {
       this.resume();
+    } else if (this.state === 'reward' && intent.castSlot && this.pendingRewards[intent.castSlot - 1]) {
+      this.pickReward(this.pendingRewards[intent.castSlot - 1]);
     }
+    this.hud.clicked = null;
 
-    // Events → renderer, audio, HUD
-    if (g.events.length) {
-      this.renderer.handleEvents(g.events);
-      for (const ev of g.events) {
+    // Duel events → renderer, audio, HUD
+    if (d && d.events.length) {
+      this.renderer.handleEvents(d.events, d);
+      for (const ev of d.events) {
         this.audio.play(ev);
-        this.hud.onEvent(ev, g, this.keyboardMode);
-        if (ev.type === 'tutorialStep' && ev.step === 'done') storage.set('arcane.trained', '1');
+        this.hud.onEvent(ev, d, this.keyboardMode);
+        if (ev.type === 'foeTurn') this.audio.setMood('tense');
+        if (ev.type === 'playerTurn') this.audio.setMood('duel');
+        if (ev.type === 'victory' || ev.type === 'defeat') this.audio.setMood(ev.type === 'victory' ? 'calm' : 'off');
       }
-      g.events.length = 0;
+      d.events.length = 0;
     }
-    if (this.wasCharging && !g.charging) this.audio.cancelCharge();
-    this.wasCharging = g.charging;
-
-    if (g.mode === 'gameover' && !this.gameOverShown && g.gameOverTime > 0.45) {
-      this.gameOverShown = true;
-      this.showGameOver();
+    if (d && d.over && this.state === 'duel') {
+      if (this.overAt < 0) this.overAt = now;
+      else if (now - this.overAt > (d.phase === 'victory' ? 2400 : 3000)) this.duelOver();
     }
 
     // Render
-    const playing = this.state === 'play' && g.mode !== 'idle';
-    const simDt = playing && g.hitStop <= 0 ? dt * g.timeScale * g.handLostScale : 0;
-    this.renderer.render(g, dt, simDt);
-    this.audio.intensity = g.intensity();
+    const wardShown = this.state === 'duel' && !!d && (d.phase === 'foe' || intent.ward);
+    this.renderer.render(this.state === 'duel' || this.state === 'paused' ? d : null, this.state === 'paused' ? 0 : dt, { up: wardShown && intent.ward, holy: intent.holyWard && !!d?.player.spells.holyWard });
+    this.audio.setWard(wardShown && intent.ward);
     this.audio.update();
 
     // UI
-    const menuWithCursor = this.state !== 'play' && this.state !== 'calibrate' && this.state !== 'raise';
-    const showReticle = this.state === 'play' ? g.mode !== 'gameover' : menuWithCursor && intent.source === 'hands';
-    this.hud.updateReticle(intent, this.renderer.width, this.renderer.height, g.charging ? g.charge : 0, dt, showReticle);
-    if (this.hud.root.classList.contains('hidden') === false) this.hud.update(g, intent, this.input.gesture, this.renderer, dt, this.keyboardMode);
-    if (menuWithCursor) this.gestureCursor(intent);
+    if (d && (this.state === 'duel' || this.state === 'paused')) {
+      this.hud.update(d, this.run, intent, this.input.spells, this.renderer, dt, this.keyboardMode);
+      this.handsLostHint(intent, dt);
+    }
+    const menuCursor = !['duel', 'calibrate', 'raise'].includes(this.state) && intent.source === 'hands' && intent.aimActive;
+    this.cursor.classList.toggle('hidden', !menuCursor);
+    if (menuCursor) this.gestureCursor(intent);
     else if (this.hoverBtn) {
       this.hoverBtn.classList.remove('hover');
       this.hoverBtn = null;
@@ -376,7 +466,7 @@ class App {
     if (this.preview.visible) this.preview.draw(this.input.lastFrame, this.input.gesture, this.input.recognizer.aimHand, src?.video ?? null, src?.aspect ?? 4 / 3);
     if (this.state === 'raise') this.updateRaise(dt);
     if (this.state === 'calibrate') this.updateCalibrate(dt);
-    this.debug.update(this.input, g, this.renderer.width, this.renderer.height, dt);
+    this.debug.update(this.input, d, this.renderer.width, this.renderer.height, dt);
 
     if (this.toastTimer > 0) {
       this.toastTimer -= dt;
@@ -384,15 +474,19 @@ class App {
     }
   }
 
-  /** In menus the reticle is a cursor: hover highlights, pinch clicks. */
-  private gestureCursor(intent: { aim: { x: number; y: number }; firePressed: boolean; source: string }): void {
-    if (intent.source !== 'hands') {
-      if (this.hoverBtn) this.hoverBtn.classList.remove('hover');
-      this.hoverBtn = null;
-      return;
-    }
+  private handsLostHint(intent: InputIntent, dt: number): void {
+    if (this.keyboardMode || !this.trackingStarted || this.state !== 'duel') return;
+    const lost = intent.aimHandLost && intent.offHandLost;
+    this.lostFor = lost ? this.lostFor + dt : 0;
+    if (this.lostFor > 1.5 && this.lostFor - dt <= 1.5) this.hud.setHint('I cannot see your hands. Keep them in view of the camera, about an arm’s length away.');
+  }
+
+  /** In menus your pointing finger is a cursor: hover highlights, pinch clicks. */
+  private gestureCursor(intent: InputIntent): void {
     const x = (intent.aim.x * 0.5 + 0.5) * this.renderer.width;
     const y = (-intent.aim.y * 0.5 + 0.5) * this.renderer.height;
+    this.cursor.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+    this.cursor.classList.toggle('pinch', intent.fireHeld);
     const el = (document.elementFromPoint(x, y) as HTMLElement | null)?.closest<HTMLElement>('[data-gesture]') ?? null;
     if (el !== this.hoverBtn) {
       this.hoverBtn?.classList.remove('hover');
@@ -422,14 +516,14 @@ class App {
     const leftOk = aimIsRight ? g.off.present : g.aim.present;
     ui.left.classList.toggle('ok', leftOk);
     ui.right.classList.toggle('ok', rightOk);
-    ui.left.textContent = leftOk ? `LEFT ✓ ${(aimIsRight ? g.off : g.aim).pose.toUpperCase()}` : 'LEFT HAND';
-    ui.right.textContent = rightOk ? `RIGHT ✓ ${(aimIsRight ? g.aim : g.off).pose.toUpperCase()}` : 'RIGHT HAND';
+    ui.left.textContent = leftOk ? `Left ✓ ${(aimIsRight ? g.off : g.aim).pose}` : 'Left hand';
+    ui.right.textContent = rightOk ? `Right ✓ ${(aimIsRight ? g.aim : g.off).pose}` : 'Right hand';
     if (leftOk && rightOk) this.bothSeenFor += dt;
     else this.bothSeenFor = Math.max(0, this.bothSeenFor - dt * 2);
     if (this.bothSeenFor > 0.8) {
       this.raiseUi = null;
       this.audio.blip(1.5);
-      this.startCalibration('tutorial');
+      this.startCalibration('start');
     }
   }
 
@@ -458,9 +552,8 @@ class App {
     ui.target.style.top = `${cy}px`;
     ui.ring.setAttribute('stroke-dasharray', `${Math.round(cal.cornerProgress * 100)} 100`);
     ui.timer.style.transform = `scaleX(${Math.min(1, cal.totalTime / 10)})`;
-    const names = ['TOP-LEFT', 'TOP-RIGHT', 'BOTTOM-RIGHT', 'BOTTOM-LEFT'];
-    ui.text.textContent = hand.present ? `point at the ${names[cal.corner]} corner` : 'raise your aiming hand and point';
-    // Show the live fingertip in raw camera space so the player sees what's tracked.
+    const names = ['top-left', 'top-right', 'bottom-right', 'bottom-left'];
+    ui.text.textContent = hand.present ? `point at the ${names[cal.corner]} corner` : 'raise your casting hand and point';
     ui.dot.style.display = hand.present ? '' : 'none';
     ui.dot.style.left = `${hand.aimRaw.x * w}px`;
     ui.dot.style.top = `${hand.aimRaw.y * h}px`;
