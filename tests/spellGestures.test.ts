@@ -93,8 +93,34 @@ describe('spell gestures', () => {
   });
 
   it('both palms raised high = palmsRaised (Starfall), not palmsTogether', () => {
-    const { out } = simulate(1.6, () => [R(POSES.open, 0.4, 0.2), L(POSES.open, 0.6, 0.2)]);
+    const { out } = simulate(1.6, () => [R(POSES.open, 0.35, 0.2), L(POSES.open, 0.65, 0.2)]);
     expect(out).toEqual(['palmsRaised']);
+  });
+
+  // Realistic Starfall: on a laptop webcam, hands raised "above your head" leave the frame, so
+  // players raise them beside the head: wrists only in the upper half of the frame.
+  it('Starfall works with palms raised beside the head (wrists in the upper half)', () => {
+    const { out } = simulate(1.8, () => [R(POSES.open, 0.32, 0.42), L(POSES.open, 0.68, 0.42)]);
+    expect(out).toEqual(['palmsRaised']);
+  });
+
+  it('Starfall survives brief tracking dropouts of one hand', () => {
+    const { out } = simulate(2.0, (t) => {
+      const drop = Math.floor(t * 30) % 10 < 2; // one hand missing 2 frames in every 10
+      return drop ? [R(POSES.open, 0.32, 0.3)] : [R(POSES.open, 0.32, 0.3), L(POSES.open, 0.68, 0.3)];
+    });
+    expect(out).toEqual(['palmsRaised']);
+  });
+
+  it('Starfall accepts raised hands with fingers partly cut off by the frame edge', () => {
+    const cut: SynthHandSpec = { index: 'extended', middle: 'extended', ring: 'half', pinky: 'extended', thumb: 'extended' };
+    const { out } = simulate(1.8, () => [R(cut, 0.32, 0.3), L(cut, 0.68, 0.3)]);
+    expect(out).toEqual(['palmsRaised']);
+  });
+
+  it('palms together at chest height is still Mending Light, not Starfall', () => {
+    const { out } = simulate(1.8, () => [R(POSES.open, 0.45, 0.62), L(POSES.open, 0.55, 0.62)]);
+    expect(out).toEqual(['palmsTogether']);
   });
 
   it('off-hand fist held = meditate', () => {

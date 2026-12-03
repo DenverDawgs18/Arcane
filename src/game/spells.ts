@@ -100,7 +100,7 @@ export const SPELLS: Record<SpellId, SpellDef> = {
     desc: (l) => `Draw out ${scale(7, l)} life: deal it as damage and heal the same.`,
   },
   starfall: {
-    id: 'starfall', name: 'Starfall', gesture: 'palmsRaised', how: 'Raise both open palms above your head', glyph: '🙌',
+    id: 'starfall', name: 'Starfall', gesture: 'palmsRaised', how: 'Raise both open palms up high, beside your head', glyph: '🙌',
     mana: 3, school: 'star', damage: 24, flight: 1.0, draftable: true,
     desc: (l) => `Call down the stars for ${scale(24, l)} damage.`,
   },

@@ -46,6 +46,10 @@ interface Sample {
 
 const HIST = 90; // ~3 s at 30 fps
 const MOTION_COOLDOWN = 0.55;
+/** Seconds a two-hand hold survives one hand dropping out of tracking. */
+const HOLD_GRACE = 0.3;
+/** Starfall needs the hands apart (palms together up high is still Mending Light). */
+const STARFALL_APART = 0.2;
 
 class Track {
   buf: Sample[] = [];
@@ -107,6 +111,7 @@ export class SpellGestureDetector {
   private cooldownUntil = -Infinity;
   private holdLatched: Record<HoldId, boolean> = { palmsTogether: false, fistsTogether: false, palmsRaised: false, meditate: false };
   private pinchStart = -1;
+  private bothSeenAt = -Infinity;
   private pinchMaxSize = 0;
   private pinchPulled = false;
 
@@ -178,20 +183,35 @@ export class SpellGestureDetector {
 
     // --- holds ----------------------------------------------------------------------------------
     const both = A.present && O.present;
+    // Two-hand holds ride out brief tracking dropouts (common near the frame edge): while a
+    // hand has been missing for less than HOLD_GRACE, progress is frozen instead of decaying.
+    if (both) this.bothSeenAt = t;
+    const graced = !both && t - this.bothSeenAt < HOLD_GRACE;
     const dist = both ? Math.hypot(A.wrist.x - O.wrist.x, A.wrist.y - O.wrist.y) : 9;
     const isOpen = (h: HandGesture) => h.pose === 'open' || h.rawPose === 'open';
+    // Raised hands are often clipped by the top of the frame: 3 of 4 fingers straight will do.
+    const isOpenish = (h: HandGesture) => isOpen(h) || (h.pose !== 'fist' && h.extension.filter((e) => e > 0.55).length >= 3);
     const isFist = (h: HandGesture) => h.pose === 'fist';
-    const raised = both && A.wrist.y < th.raisedY + 0.05 && O.wrist.y < th.raisedY + 0.05;
-    this.hold('palmsRaised', both && isOpen(A) && isOpen(O) && raised, dt, t);
-    this.hold('palmsTogether', both && isOpen(A) && isOpen(O) && dist < 0.3 && !raised, dt, t);
-    this.hold('fistsTogether', both && isFist(A) && isFist(O) && dist < 0.3 && !raised, dt, t);
+    // "Raised" = both wrists in the upper part of the frame. Above the head is out of shot on most
+    // laptop webcams, so beside the head counts.
+    const high = th.raisedY + 0.18;
+    const raised = both && A.wrist.y < high && O.wrist.y < high;
+    const apart = dist >= STARFALL_APART;
+    this.twoHand('palmsRaised', both && isOpenish(A) && isOpenish(O) && raised && apart, graced, dt, t);
+    this.twoHand('palmsTogether', both && isOpen(A) && isOpen(O) && dist < 0.3 && !(raised && apart), graced, dt, t);
+    this.twoHand('fistsTogether', both && isFist(A) && isFist(O) && dist < 0.3 && !raised, graced, dt, t);
     this.hold('meditate', O.present && isFist(O) && !(A.present && isFist(A)), dt, t);
+  }
+
+  private twoHand(id: HoldId, active: boolean, graced: boolean, dt: number, t: number): void {
+    if (graced && this.holds[id] > 0) return; // freeze through a short dropout
+    this.hold(id, active, dt, t);
   }
 
   private hold(id: HoldId, active: boolean, dt: number, t: number): void {
     if (!active) {
       // Decay rather than snap to zero so one dropped frame doesn't reset progress.
-      this.holds[id] = Math.max(0, this.holds[id] - dt * 3);
+      this.holds[id] = Math.max(0, this.holds[id] - dt * 1.5);
       if (this.holds[id] === 0) this.holdLatched[id] = false;
       return;
     }

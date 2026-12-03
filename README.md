@@ -49,7 +49,7 @@ The webcam needs a secure context. `localhost` and the deployed HTTPS site both 
 | Leech Life | 🤏↩ Pinch, then pull your hand back toward you | 2 | 7 damage, heal 7 |
 | Ironbark | ✊✊ Hold both fists together (0.8 s) | 2 | 8 Barrier + Thorns 3 for 2 turns |
 | Mending Light | 🙏 Hold both palms together (0.8 s) | 2 | Heal 12, cleanse curses |
-| Starfall | 🙌 Raise both open palms above your head (1 s) | 3 | 24 damage |
+| Starfall | 🙌 Raise both open palms up high, beside your head, hands apart (1 s) | 3 | 24 damage |
 | Holy Ward | ✋✋ Ward with both palms | passive | Blocks curses; perfect wards strike back twice as hard |
 
 You start with Firebolt, Meditate and Ward. The others are learned as rewards. Performing the gesture of a spell you haven't learned yet tells you which spell it belongs to. Raise both fists above your head for one second to pause.
@@ -76,7 +76,7 @@ Two of each act's three foes are drawn at random for each run.
 - **Distance:** sit about an arm's length (50 to 80 cm) from the camera, with both hands comfortably inside the frame at chest height.
 - **Background:** a plain background helps. Busy patterns or skin-toned surfaces can confuse the tracker.
 - **Motions:** sweeps, flicks and slams should be quick and deliberate (about a third of a second), but they don't need to be big. Circles can be slow: one full turn within two seconds.
-- **Holds** (palms together, fists together, palms raised, off-hand fist) show a progress bar while you hold them.
+- **Holds** (palms together, fists together, palms raised, off-hand fist) show a progress bar while you hold them. For **Starfall**, keep both hands in the camera's view: up beside your head is high enough (above the head usually leaves the frame), and keep them apart so it isn't read as palms together.
 - **Watch the camera preview** (`C`). It shows exactly which pose the game recognized for each hand.
 - If poses feel too eager or too sticky, tune the thresholds in **Settings**. The debug overlay (`D`) shows the live values and the last spell gesture recognized.
 
@@ -122,7 +122,7 @@ Record the screen plus a small inset of yourself. Good lighting matters more tha
 3. **9 to 13 s:** The effigy winds up. The ward ring closes; snap your palm up as it turns gold. The golden shield flares: **Perfect Ward**, and a spark strikes back.
 4. **13 to 17 s:** The reward screen. Point at **Frost Lance** and pinch to take it.
 5. **17 to 23 s:** In the Darkwood against the Grey Wolf, flick your finger upward: Frost Lance shatters on it and the wolf's next lunge is chilled to half.
-6. **23 to 30 s:** Jump to the Wyrm (`?stage=8&spells=all`). When it **draws a deep breath**, slam your fist down for **Thunderclap** to stun it, then raise both palms above your head for **Starfall**. End on the meteors.
+6. **23 to 30 s:** Jump to the Wyrm (`?stage=8&spells=all`). When it **draws a deep breath**, slam your fist down for **Thunderclap** to stun it, then raise both open palms up beside your head for **Starfall**. End on the meteors.
 
 ## Deploying
 
