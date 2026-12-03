@@ -18,7 +18,7 @@ const within = (t: number, a: number, b: number) => t >= a && t < b;
 // Timeline (seconds). The duel paces itself, so wards are long enough to catch each blow.
 const TAPS = [4.6, 11.8, 17.6, 23.4, 29.2];
 const WARDS: [number, number][] = [[6.6, 8.6], [13.6, 15.6], [19.4, 21.4], [25.2, 27.2], [31, 33]];
-const MEDITATE: [number, number] = [9.6, 11];
+const MEDITATE: [number, number] = [9.4, 11.5];
 const SWIPE = 16.4;
 const FLICK = 22.2;
 const CIRCLE: [number, number] = [34, 35.6];
@@ -29,11 +29,15 @@ for (let i = 0; i < DURATION * FPS; i++) {
   let ry = 0.66 + Math.sin(t * 1.1) * 0.03;
   let right: SynthHandSpec = { ...POSES.point };
   let left: SynthHandSpec = { ...IDLE };
-  const lx = 0.74, ly = 0.7;
+  const lx = 0.74;
+  let ly = 0.7;
 
   for (const tap of TAPS) if (within(t, tap, tap + 0.3)) right = { ...POSES.pinch };
   for (const [a, b] of WARDS) if (within(t, a, b)) left = { ...POSES.open };
-  if (within(t, ...MEDITATE)) left = { ...POSES.fist };
+  if (within(t, ...MEDITATE)) {
+    left = { ...POSES.fist };
+    ly = 0.42;
+  }
   if (within(t, SWIPE - 0.3, SWIPE + 0.5)) {
     right = { ...POSES.open };
     rx = 0.55 - 0.3 * ramp(t, SWIPE, SWIPE + 0.25);

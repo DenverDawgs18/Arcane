@@ -39,7 +39,7 @@ The webcam needs a secure context. `localhost` and the deployed HTTPS site both 
 | Spell | Gesture | Mana | Effect |
 | --- | --- | --- | --- |
 | Firebolt | 🤏 Pinch thumb and index finger, then release | free | 6 damage |
-| Meditate | ✊ Hold a fist with your off hand (1 s) | free | +3 mana, ends your turn |
+| Meditate | ✊ Raise your off-hand fist to shoulder height and hold it (1.5 s) | free | +3 mana, ends your turn |
 | Ward | ✋ Open palm toward the camera (foe's turn) | always | Halves a blow; perfect timing blocks it and strikes back |
 | Wave of Flame | ✋↔ Sweep your open palm sideways | 1 | 4 damage + Burn 4 |
 | Frost Lance | ☝️↑ Point, then flick your finger upward | 1 | 8 damage + Chill (the foe's next attack is halved) |
@@ -76,7 +76,7 @@ Two of each act's three foes are drawn at random for each run.
 - **Distance:** sit about an arm's length (50 to 80 cm) from the camera, with both hands comfortably inside the frame at chest height.
 - **Background:** a plain background helps. Busy patterns or skin-toned surfaces can confuse the tracker.
 - **Motions:** sweeps, flicks and slams should be quick and deliberate (about a third of a second), but they don't need to be big. Circles can be slow: one full turn within two seconds.
-- **Holds** (palms together, fists together, palms raised, off-hand fist) show a progress bar while you hold them. For **Starfall**, keep both hands in the camera's view: up beside your head is high enough (above the head usually leaves the frame), and keep them apart so it isn't read as palms together.
+- **Holds** (palms together, fists together, palms raised, raised off-hand fist) show a progress bar while you hold them. For **Starfall**, keep both hands in the camera's view: up beside your head is high enough (above the head usually leaves the frame), and keep them apart so it isn't read as palms together.
 - **Watch the camera preview** (`C`). It shows exactly which pose the game recognized for each hand.
 - If poses feel too eager or too sticky, tune the thresholds in **Settings**. The debug overlay (`D`) shows the live values and the last spell gesture recognized.
 

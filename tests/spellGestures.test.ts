@@ -123,9 +123,22 @@ describe('spell gestures', () => {
     expect(out).toEqual(['palmsTogether']);
   });
 
-  it('off-hand fist held = meditate', () => {
-    const { out } = simulate(1.5, () => [R(POSES.point, 0.3, 0.65), L(POSES.fist)]);
+  it('off-hand fist raised to shoulder height and held = meditate', () => {
+    const { out } = simulate(2.2, () => [R(POSES.point, 0.3, 0.65), L(POSES.fist, 0.75, 0.42)]);
     expect(out).toEqual(['meditate']);
+  });
+
+  it('a resting off-hand fist at desk height does not meditate', () => {
+    const { out } = simulate(4, () => [R(POSES.point, 0.3, 0.65), L(POSES.fist)]);
+    expect(out).toEqual([]);
+  });
+
+  it('a raised fist held too briefly, or flickering, does not meditate', () => {
+    const brief = simulate(1.2, () => [R(POSES.point, 0.3, 0.65), L(POSES.fist, 0.75, 0.42)]);
+    expect(brief.out).toEqual([]);
+    // fist on 0.4 s, relaxed 0.2 s, repeatedly: progress must not creep up across the gaps
+    const flicker = simulate(5, (t) => [R(POSES.point, 0.3, 0.65), L(t % 0.6 < 0.4 ? POSES.fist : POSES.open, 0.75, 0.42)]);
+    expect(flicker.out).toEqual([]);
   });
 
   it('both palms pushed at the camera = push (Gale)', () => {

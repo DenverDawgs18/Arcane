@@ -17,7 +17,7 @@ export type SpellGestureId =
   | 'fistsTogether' // Ironbark
   | 'push' // Gale (both palms pushed at the camera)
   | 'palmsRaised' // Starfall
-  | 'meditate'; // off-hand fist held
+  | 'meditate'; // off-hand fist raised and held
 
 export type HoldId = 'palmsTogether' | 'fistsTogether' | 'palmsRaised' | 'meditate';
 
@@ -25,7 +25,7 @@ export const HOLD_TIME: Record<HoldId, number> = {
   palmsTogether: 0.8,
   fistsTogether: 0.8,
   palmsRaised: 1.0,
-  meditate: 1.0,
+  meditate: 1.5,
 };
 
 export interface SpellGestureEvent {
@@ -50,6 +50,7 @@ const MOTION_COOLDOWN = 0.55;
 const HOLD_GRACE = 0.3;
 /** Starfall needs the hands apart (palms together up high is still Mending Light). */
 const STARFALL_APART = 0.2;
+const MEDITATE_Y = 0.5; // off-hand fist must be raised above mid-frame (shoulder height)
 
 class Track {
   buf: Sample[] = [];
@@ -200,7 +201,10 @@ export class SpellGestureDetector {
     this.twoHand('palmsRaised', both && isOpenish(A) && isOpenish(O) && raised && apart, graced, dt, t);
     this.twoHand('palmsTogether', both && isOpen(A) && isOpen(O) && dist < 0.3 && !(raised && apart), graced, dt, t);
     this.twoHand('fistsTogether', both && isFist(A) && isFist(O) && dist < 0.3 && !raised, graced, dt, t);
-    this.hold('meditate', O.present && isFist(O) && !(A.present && isFist(A)), dt, t);
+    // Meditate ends your turn, so it must be deliberate: a resting or half-curled off hand reads
+    // as a fist all the time. Require the fist raised to shoulder height, and drop progress fast.
+    const fistUp = O.present && isFist(O) && O.wrist.y < MEDITATE_Y && !(A.present && isFist(A));
+    this.hold('meditate', fistUp, dt, t, 6);
   }
 
   private twoHand(id: HoldId, active: boolean, graced: boolean, dt: number, t: number): void {
@@ -208,10 +212,10 @@ export class SpellGestureDetector {
     this.hold(id, active, dt, t);
   }
 
-  private hold(id: HoldId, active: boolean, dt: number, t: number): void {
+  private hold(id: HoldId, active: boolean, dt: number, t: number, decay = 1.5): void {
     if (!active) {
       // Decay rather than snap to zero so one dropped frame doesn't reset progress.
-      this.holds[id] = Math.max(0, this.holds[id] - dt * 1.5);
+      this.holds[id] = Math.max(0, this.holds[id] - dt * decay);
       if (this.holds[id] === 0) this.holdLatched[id] = false;
       return;
     }

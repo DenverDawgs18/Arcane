@@ -55,7 +55,7 @@ export const SPELLS: Record<SpellId, SpellDef> = {
     desc: (l) => `Hurl a bolt of flame for ${scale(6, l)} damage.`,
   },
   meditate: {
-    id: 'meditate', name: 'Meditate', gesture: 'meditate', how: 'Hold a fist with your off hand', glyph: '✊',
+    id: 'meditate', name: 'Meditate', gesture: 'meditate', how: 'Raise your off-hand fist to shoulder height and hold it', glyph: '✊',
     mana: 0, school: 'mind', flight: 0.5, draftable: false,
     desc: () => 'Gather your will: regain 3 mana. Ends your turn.',
   },

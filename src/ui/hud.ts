@@ -264,7 +264,7 @@ export class Hud {
       case 'noMana': {
         const d = SPELLS[ev.spell];
         this.showFlourish('◇', `Not enough mana for ${d.name}`, 'unknown');
-        this.setHint(`${d.name} costs <b>${d.mana}</b> mana. ${keyboard ? 'Press the Meditate key' : 'Hold a <b>fist</b> with your off hand'} to <b>Meditate</b> (+3 mana), or cast Firebolt (free).`);
+        this.setHint(`${d.name} costs <b>${d.mana}</b> mana. ${keyboard ? 'Press the Meditate key' : 'Raise your off-hand <b>fist</b> to your shoulder and hold it'} to <b>Meditate</b> (+3 mana), or cast Firebolt (free).`);
         break;
       }
       case 'notAllowed':
@@ -333,7 +333,7 @@ export class Hud {
       this.setHint(
         keyboard
           ? 'Spells cost mana (the blue gems). <b>Meditate</b> restores 3 but uses your turn: press <kbd>2</kbd>.'
-          : 'Spells cost mana (the blue gems). <b>Meditate</b> restores 3 but uses your turn: ✊ hold a <b>fist</b> with your off hand for a second.',
+          : 'Spells cost mana (the blue gems). <b>Meditate</b> restores 3 but uses your turn: ✊ raise your off-hand <b>fist</b> to shoulder height and hold it.',
         true,
       );
     else this.setHint('Finish it off! Every spell you learn has its own gesture, shown in your spellbook.', false);
