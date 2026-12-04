@@ -1,6 +1,7 @@
 // Menu screens: title, raise hands, calibration, pause, settings, game over.
 // Buttons carry data-gesture so they can be clicked with the reticle + pinch.
 
+import { HP_SCALE } from '../game/battle';
 import { ACTS, type FoeDef } from '../game/foes';
 import { rewardDesc, rewardTitle, type Reward } from '../game/run';
 import { SPELLS, type SpellId } from '../game/spells';
@@ -75,7 +76,7 @@ export class Screens {
       </div>
       ${stats.runs ? `<div class="hs">Furthest: ${stats.best} of 9 foes · ${stats.runs} run${stats.runs === 1 ? '' : 's'}</div>` : ''}
       <div class="note">Duel the creatures of the Darkwood, the Barrow Crypt and Castle Ashenmoor, one at a time.
-      On your turn, cast a spell by performing its gesture. On theirs, raise your palm to ward.
+      Pinch to gather fire and fling it; raise your palm and a shield hangs where your hand is.
       Each victory teaches you a new spell, and a new gesture.<br/>
       <kbd>C</kbd> camera · <kbd>D</kbd> debug · <kbd>R</kbd> record landmarks · <kbd>M</kbd> music · <kbd>Esc</kbd> pause</div>`,
       false,
@@ -170,7 +171,7 @@ export class Screens {
         <div class="divider">✦</div>
         <div class="foe-name">${foe.name}</div>
         <div class="foe-title">${foe.title}</div>
-        <div class="foe-meta">${foe.hp} health${foe.armor ? ` · ${Math.round(foe.armor * 100)}% armour` : ''}${foe.boss ? ' · <b>Boss</b>' : act !== null ? ` · foe ${index + 1} of 2` : ''}</div>
+        <div class="foe-meta">${act === null ? foe.hp : Math.round(foe.hp * HP_SCALE)} health${foe.armor ? ` · ${Math.round(foe.armor * 100)}% armour` : ''}${foe.boss ? ' · <b>Boss</b>' : act !== null ? ` · foe ${index + 1} of 2` : ''}</div>
         <button class="btn primary" id="b-go" data-gesture>${foe.boss ? 'Face it' : 'Begin the duel'}</button>
         <div class="note">${hands ? '✋ <b>Hold up an open palm</b> to begin, or press Enter.' : 'Click, or press Enter.'}</div>
       </div>`,
@@ -186,7 +187,7 @@ export class Screens {
         const kind = r.kind === 'learn' ? 'New spell' : r.kind === 'upgrade' ? 'Empower' : 'Boon';
         const glyph = spell ? spell.glyph : r.kind === 'vigor' ? '❤' : '◆';
         const how = spell ? (spell.gesture ? `<div class="how"><b>Gesture:</b> ${spell.how}</div>` : `<div class="how"><b>How:</b> ${spell.how}</div>`) : '';
-        const cost = spell && spell.gesture ? `<div class="cost">${spell.mana ? `${spell.mana} mana` : 'free'}</div>` : '';
+        const cost = spell && spell.id !== 'holyWard' ? `<div class="cost">${spell.mana ? `${spell.mana} mana${spell.id === 'mend' ? ' a second' : ''}` : 'free'}</div>` : '';
         const cur = r.kind === 'upgrade' ? `<div class="was">now: ${SPELLS[r.spell].desc(known[r.spell] ?? 1)}</div>` : '';
         return `<button class="reward-card ${spell?.school ?? r.kind}" data-i="${i}" data-gesture>
           <div class="kind">${kind}</div>
@@ -262,14 +263,14 @@ export class Screens {
       .map((id) => {
         const d = SPELLS[id];
         const k = known[id];
-        return `<div class="guide-row ${k ? '' : 'unknown'}"><span class="glyph">${d.glyph}</span><span><b>${d.name}</b>${k ? '' : ' <i>(not learned)</i>'}<small>${d.how}</small></span><span class="cost">${d.gesture ? (d.mana ? d.mana + ' mana' : 'free') : 'passive'}</span></div>`;
+        return `<div class="guide-row ${k ? '' : 'unknown'}"><span class="glyph">${d.glyph}</span><span><b>${d.name}</b>${k ? '' : ' <i>(not learned)</i>'}<small>${d.how}</small></span><span class="cost">${id === 'holyWard' ? 'passive' : d.mana ? d.mana + (id === 'mend' ? ' mana/s' : ' mana') : 'free'}</span></div>`;
       })
       .join('');
     const s = this.mount(
       'guide',
       `<div class="panel">
         <h2 class="title" style="font-size:28px">Gesture guide</h2>
-        <div class="guide-row"><span class="glyph">✋</span><span><b>Ward</b><small>On the foe's turn: an open palm toward the camera. Raise it just before the blow lands for a Perfect Ward.</small></span><span class="cost">always</span></div>
+        <div class="guide-row"><span class="glyph">✋</span><span><b>Ward</b><small>An open palm toward the camera: a shield hangs where your hand is. Cover the marks where bolts will land; dead centre reflects them. Raise it as a blow comes in to parry.</small></span><span class="cost">always</span></div>
         ${rows}
         <div class="row" style="margin-top:18px"><button class="btn small primary" id="b-back" data-gesture>Back</button></div>
       </div>`,

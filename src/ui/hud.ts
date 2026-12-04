@@ -1,28 +1,22 @@
-// The duel HUD: foe nameplate and intent, your health and mana, the spellbook, turn banners,
-// the ward timing ring, gesture flourishes, floating numbers and tutorial hints.
+// The battle HUD: foe nameplate (with its next move and wind-up), your health and mana, the
+// spellbook, banners, spell flourishes, floating numbers and training hints.
 
-import type { Duel, DuelEvent } from '../game/duel';
-import { PERFECT_WINDOW } from '../game/duel';
+import type { Battle, BattleEvent, V2 } from '../game/battle';
 import type { Move } from '../game/foes';
 import { ACTS } from '../game/foes';
 import type { Run } from '../game/run';
-import { scale, SPELLS, type SpellId } from '../game/spells';
+import { SPELLS, type SpellId } from '../game/spells';
 import { HOLD_TIME, type HoldId, type SpellGestureDetector } from '../input/spellGestures';
 import type { InputIntent } from '../input/types';
 import type { GameRenderer } from '../render/renderer';
 
 const ROMAN = ['', 'I', 'II', 'III', 'IV'];
-const HOLD_NAMES: Record<HoldId, string> = {
-  palmsTogether: 'Mending Light',
-  fistsTogether: 'Ironbark',
-  palmsRaised: 'Starfall',
-  meditate: 'Meditate',
-};
-const HOLD_SPELL: Record<HoldId, SpellId> = { palmsTogether: 'mend', fistsTogether: 'ironbark', palmsRaised: 'starfall', meditate: 'meditate' };
+/** Holds that cast a spell, shown with a progress bar. */
+const HOLD_SPELL: Partial<Record<HoldId, SpellId>> = { fistsTogether: 'ironbark', palmsRaised: 'starfall' };
 
 /** Order spells appear in the book (and their 1–9 keys). */
 export function spellbookOrder(known: Partial<Record<SpellId, number>>): SpellId[] {
-  const order: SpellId[] = ['firebolt', 'meditate', 'flameWave', 'frostLance', 'thunder', 'gale', 'leech', 'starfall', 'sigil', 'ironbark', 'mend'];
+  const order: SpellId[] = ['firebolt', 'frostLance', 'flameWave', 'lightning', 'sigil', 'grasp', 'gale', 'leech', 'mend', 'ironbark', 'starfall'];
   return order.filter((s) => known[s]);
 }
 
@@ -31,16 +25,17 @@ export function intentText(m: Move, dmg: number): { icon: string; text: string; 
     case 'attack': {
       const hits = m.hits && m.hits > 1 ? `×${m.hits}` : '';
       const icon = m.style === 'melee' ? '⚔' : m.style === 'breath' ? '🔥' : '✶';
-      return { icon, text: `${m.name} · ${dmg}${hits}`, cls: dmg >= 15 ? 'heavy' : 'attack' };
+      const how = m.style === 'melee' ? 'raise a palm' : m.style === 'breath' ? 'sweep your shield' : 'cover the marks';
+      return { icon, text: `${m.name} · ${dmg}${hits} <small>${how}</small>`, cls: dmg >= 15 ? 'heavy' : 'attack' };
     }
     case 'guard':
-      return { icon: '⛨', text: `${m.name} · guard ${m.amount}`, cls: 'guard' };
+      return { icon: '⛨', text: `${m.name} · guard`, cls: 'guard' };
     case 'heal':
-      return { icon: '✚', text: `${m.name} · heal ${m.amount}`, cls: 'heal' };
+      return { icon: '✚', text: `${m.name} · heal`, cls: 'heal' };
     case 'curse':
-      return { icon: '☠', text: `${m.name} · ${m.curse === 'weak' ? 'Weakness' : m.curse === 'hex' ? 'Hex' : 'Burn'} (Holy Ward blocks)`, cls: 'curse' };
+      return { icon: '☠', text: `${m.name} · ${m.curse === 'weak' ? 'Weakness' : m.curse === 'hex' ? 'Hex' : 'Burn'} <small>shoot it down</small>`, cls: 'curse' };
     case 'charge':
-      return { icon: '⚡', text: `${m.name} then ${m.next.name} ${m.next.dmg}${m.next.hits && m.next.hits > 1 ? '×' + m.next.hits : ''}! Interrupt with Thunder or Gale`, cls: 'charge' };
+      return { icon: '⚡', text: `${m.name} then ${m.next.name}`, cls: 'charge' };
   }
 }
 
@@ -64,11 +59,17 @@ export class Hud {
   private foeGuard: HTMLElement;
   private foeStatus: HTMLElement;
   private intent: HTMLElement;
+  private intentBar: HTMLElement;
+  private breakBox: HTMLElement;
+  private breakFill: HTMLElement;
+  private breakTime: HTMLElement;
   private me: HTMLElement;
   private hp: HTMLElement;
   private hpText: HTMLElement;
   private barrier: HTMLElement;
   private mana: HTMLElement;
+  private manaFill: HTMLElement;
+  private manaText: HTMLElement;
   private myStatus: HTMLElement;
   private book: HTMLElement;
   private banner: HTMLElement;
@@ -77,21 +78,16 @@ export class Hud {
   private hold: HTMLElement;
   private holdBar: HTMLElement;
   private holdLabel: HTMLElement;
-  private wardRing: HTMLElement;
-  private wardArc: SVGCircleElement;
-  private wardWindow: SVGCircleElement;
-  private wardLabel: HTMLElement;
-  private turnTag: HTMLElement;
   private floats: Float[] = [];
   private bookKey = '';
   private lastFoe = '';
   private hintTimer = 0;
   private flourishTimer = 0;
-  private bannerTimer = 0;
   /** Spell clicked in the book (consumed by main). */
   clicked: SpellId | null = null;
   private tmp = { x: 0, y: 0 };
   private lastHint = '';
+  private pending: { text: string; cls: string; at: V2 | 'foe' | 'me' }[] = [];
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -102,27 +98,18 @@ export class Hud {
         <div class="plate-title"></div>
         <div class="bar foe"><i class="fill"></i><i class="guard"></i><span></span></div>
         <div class="statuses foe-status"></div>
-        <div class="intent"></div>
+        <div class="intent"><span></span><i class="wind"></i></div>
+        <div class="break hidden"><small>Break its focus!</small><div class="bar brk"><i class="fill"></i></div><div class="bar time"><i class="fill"></i></div></div>
       </div>
       <div class="me">
-        <div class="turn-tag"></div>
         <div class="bar hp"><i class="fill"></i><i class="barrier"></i><span></span></div>
-        <div class="mana"></div>
+        <div class="bar mana"><i class="fill"></i><b class="ticks"></b><span></span></div>
         <div class="statuses my-status"></div>
       </div>
       <div class="book"></div>
       <div class="banner"></div>
       <div class="flourish"></div>
       <div class="hold"><div class="hold-label"></div><div class="hold-bar"><i></i></div></div>
-      <div class="ward-ring">
-        <svg viewBox="-60 -60 120 120">
-          <circle r="50" class="track"/>
-          <circle r="50" class="window" pathLength="100" transform="rotate(-90)"/>
-          <circle r="50" class="arc" pathLength="100" transform="rotate(-90)"/>
-          <text y="7" text-anchor="middle">⛨</text>
-        </svg>
-        <div class="ward-label"></div>
-      </div>
       <div class="hint"></div>
       <div class="floats"></div>`;
     const q = <T extends Element = HTMLElement>(s: string) => root.querySelector(s) as unknown as T;
@@ -135,11 +122,17 @@ export class Hud {
     this.foeHpText = q('.bar.foe span');
     this.foeStatus = q('.foe-status');
     this.intent = q('.intent');
+    this.intentBar = q('.intent .wind');
+    this.breakBox = q('.break');
+    this.breakFill = q('.bar.brk .fill');
+    this.breakTime = q('.bar.time .fill');
     this.me = q('.me');
     this.hp = q('.bar.hp .fill');
     this.barrier = q('.bar.hp .barrier');
     this.hpText = q('.bar.hp span');
-    this.mana = q('.mana');
+    this.mana = q('.bar.mana');
+    this.manaFill = q('.bar.mana .fill');
+    this.manaText = q('.bar.mana span');
     this.myStatus = q('.my-status');
     this.book = q('.book');
     this.banner = q('.banner');
@@ -148,11 +141,6 @@ export class Hud {
     this.hold = q('.hold');
     this.holdBar = q('.hold-bar i');
     this.holdLabel = q('.hold-label');
-    this.wardRing = q('.ward-ring');
-    this.wardArc = q<SVGCircleElement>('.ward-ring .arc');
-    this.wardWindow = q<SVGCircleElement>('.ward-ring .window');
-    this.wardLabel = q('.ward-label');
-    this.turnTag = q('.turn-tag');
     this.book.addEventListener('click', (e) => {
       const el = (e.target as HTMLElement).closest<HTMLElement>('[data-spell]');
       if (el) this.clicked = el.dataset.spell as SpellId;
@@ -166,6 +154,7 @@ export class Hud {
   reset(): void {
     for (const f of this.floats) f.el.remove();
     this.floats = [];
+    this.pending = [];
     this.bookKey = '';
     this.lastFoe = '';
     this.hint.classList.remove('on');
@@ -181,7 +170,6 @@ export class Hud {
     this.banner.className = `banner ${cls}`;
     void this.banner.offsetWidth;
     this.banner.classList.add('show');
-    this.bannerTimer = 2;
   }
 
   private showFlourish(glyph: string, name: string, cls = ''): void {
@@ -189,7 +177,7 @@ export class Hud {
     this.flourish.className = `flourish ${cls}`;
     void this.flourish.offsetWidth;
     this.flourish.classList.add('show');
-    this.flourishTimer = 1.4;
+    this.flourishTimer = 1.2;
   }
 
   setHint(html: string | null, sticky = false): void {
@@ -201,114 +189,103 @@ export class Hud {
     if (html !== this.lastHint) this.hint.innerHTML = html;
     this.lastHint = html;
     this.hint.classList.add('on');
-    this.hintTimer = sticky ? Infinity : 4;
+    this.hintTimer = sticky ? Infinity : 4.5;
   }
 
-  private float(text: string, x: number, y: number, cls: string, life = 1.2): void {
+  private float(text: string, x: number, y: number, cls: string, life = 1.1): void {
     const el = document.createElement('div');
     el.className = `float ${cls}`;
     el.textContent = text;
     this.root.querySelector('.floats')!.append(el);
-    this.floats.push({ el, age: 0, life, x: x + (Math.random() - 0.5) * 40, y, vy: -60 });
+    this.floats.push({ el, age: 0, life, x: x + (Math.random() - 0.5) * 30, y, vy: -60 });
   }
 
-  private foeFloat(text: string, cls: string): void {
-    // filled in by update() once the renderer has projected the foe
-    this.pendingFoe.push([text, cls]);
-  }
-  private pendingFoe: [string, string][] = [];
-
-  private meFloat(text: string, cls: string): void {
-    const r = this.me.getBoundingClientRect();
-    this.float(text, r.left + r.width * 0.5, r.top - 10, cls);
+  private queue(text: string, cls: string, at: V2 | 'foe' | 'me'): void {
+    this.pending.push({ text, cls, at });
   }
 
-  onEvent(ev: DuelEvent, duel: Duel, keyboard: boolean): void {
-    const foeName = duel.foe.def.name;
+  onEvent(ev: BattleEvent, b: Battle, keyboard: boolean): void {
+    const foeName = b.foe.def.name;
     switch (ev.type) {
-      case 'playerTurn':
-        this.showBanner('Your Turn', ev.manaGained ? `+${ev.manaGained} mana` : 'cast a spell from your book', 'mine');
-        if (duel.tutorial) this.tutorialHint(duel, keyboard);
-        break;
-      case 'foeTurn':
-        this.showBanner(`${foeName}`, keyboard ? 'hold Space to ward' : 'raise an open palm to ward', 'theirs');
-        if (duel.tutorial && duel.turn === 1)
-          this.setHint(
-            keyboard
-              ? '<b>Ward!</b> Hold <kbd>Space</kbd> as the blow lands. Press it <i>just</i> before impact, when the ring turns gold, for a <b>Perfect Ward</b>: no damage, and you strike back.'
-              : '<b>Ward!</b> Raise an <b>open palm</b> toward the camera as the blow lands. Raise it <i>just</i> before impact, when the ring turns gold, for a <b>Perfect Ward</b>: no damage, and you strike back.',
-            true,
-          );
+      case 'start':
+        if (!b.tutorial) this.setHint(keyboard ? 'Hold the mouse button to gather fire, release to throw. Hold <kbd>Space</kbd> to raise your ward at the mouse.' : 'Pinch to gather fire, let go to throw. Hold up an open palm to ward: cover the marks where bolts will land.');
         break;
       case 'cast': {
         const d = SPELLS[ev.spell];
         this.showFlourish(d.glyph, `${d.name}${ev.level > 1 ? ' ' + ROMAN[ev.level] : ''}`, d.school);
         break;
       }
-      case 'spellImpact':
-        if (ev.damage) this.foeFloat(`-${ev.damage}`, 'dmg');
-        if (ev.absorbed) this.foeFloat(`⛨ ${ev.absorbed}`, 'guarded');
-        if (ev.heal) this.meFloat(`+${ev.heal}`, 'heal');
-        if (ev.barrier) this.meFloat(`⛨ +${ev.barrier}`, 'barrier');
+      case 'foeHit':
+        if (ev.damage) this.queue(`-${ev.damage}`, ev.big ? 'dmg big' : 'dmg', ev.spell === 'starfall' || ev.spell === 'lightning' || ev.spell === 'gale' || ev.spell === 'leech' ? 'foe' : ev.at);
+        if (ev.absorbed) this.queue(`⛨ ${ev.absorbed}`, 'guarded', 'foe');
         break;
-      case 'meditate':
-        this.meFloat(`+${ev.mana} mana`, 'mana-f');
+      case 'miss':
+        this.queue('miss', 'miss', ev.at);
         break;
-      case 'unknownGesture':
-        if (ev.spell) {
-          const d = SPELLS[ev.spell];
-          this.showFlourish(d.glyph, `${d.name}?`, 'unknown');
-          this.setHint(`That is the gesture for <b>${d.name}</b>, but you have not learned it yet. Win duels to learn new spells.`);
-        }
+      case 'shotDown':
+        this.queue('✶', 'shotdown', ev.at);
+        if (b.tutorial && b.tutorialStep >= 2) this.setHint('Shot it down! Your fire smashes bolts out of the air.');
         break;
-      case 'noMana': {
-        const d = SPELLS[ev.spell];
-        this.showFlourish('◇', `Not enough mana for ${d.name}`, 'unknown');
-        this.setHint(`${d.name} costs <b>${d.mana}</b> mana. ${keyboard ? 'Press the Meditate key' : 'Raise your off-hand <b>fist</b> to your shoulder and hold it'} to <b>Meditate</b> (+3 mana), or cast Firebolt (free).`);
-        break;
-      }
-      case 'notAllowed':
-        this.tutorialHint(duel, keyboard);
-        break;
-      case 'intent':
-        break;
-      case 'impact': {
-        if (ev.curse) {
-          if (ev.cursed) this.meFloat(ev.curse === 'weak' ? 'Weakened' : ev.curse === 'hex' ? 'Hexed' : 'Burning', 'curse');
-          else this.meFloat('Curse blocked', 'perfect');
-          if (ev.cursed && !duel.player.spells.holyWard) this.setHint('Curses pass through an ordinary ward. Learn <b>Holy Ward</b> (ward with both palms) to block them, or cleanse with <b>Mending Light</b>.');
-          break;
-        }
+      case 'blocked':
         if (ev.result === 'perfect') {
-          this.showFlourish('⛨', 'Perfect Ward!', 'perfect');
-          if (ev.riposte) this.foeFloat(`-${ev.riposte}`, 'dmg riposte');
-        } else if (ev.result === 'ward') {
-          this.meFloat(ev.damage ? `-${ev.damage} (warded)` : 'Warded', 'warded');
-        } else if (ev.damage) this.meFloat(`-${ev.damage}`, 'hurt');
-        if (ev.absorbed) this.meFloat(`⛨ ${ev.absorbed}`, 'barrier');
-        if (ev.thorns) this.foeFloat(`-${ev.thorns} thorns`, 'dmg');
-        if (duel.tutorial && ev.result !== 'perfect' && duel.turn <= 2) this.setHint(ev.result === 'ward' ? 'Warded! Raise your ward a moment <b>later</b>, right as the blow lands, for a Perfect Ward.' : 'Ouch. Next time, ward as the ring closes.');
-        else if (duel.tutorial && ev.result === 'perfect') this.setHint('<b>Perfect!</b> No damage, and the foe took the blow instead.');
+          this.showFlourish('⛨', ev.shot.kind === 'melee' ? 'Parried!' : 'Reflected!', 'perfect');
+        } else this.queue(ev.damage ? `-${ev.damage}` : 'blocked', 'warded', ev.at);
         break;
-      }
+      case 'hurt':
+        this.queue(`-${ev.damage}`, 'hurt', 'me');
+        if (ev.absorbed) this.queue(`⛨ ${ev.absorbed}`, 'barrier', 'me');
+        if (b.tutorial && b.tutorialStep === 2)
+          this.setHint(keyboard ? 'Ouch! Hold <kbd>Space</kbd> and move your shield over the <b>mark</b> before the bolt lands.' : 'Ouch! Hold up an <b>open palm</b> and move the golden shield over the <b>mark</b> before the bolt lands.', true);
+        break;
+      case 'cursed':
+        this.queue(ev.curse === 'weak' ? 'Weakened' : ev.curse === 'hex' ? 'Hexed' : 'Burning', 'curse', 'me');
+        if (!b.player.spells.holyWard) this.setHint('Curses pass straight through your ward. <b>Shoot them down</b> with fire before they reach you, or cleanse them with Mending Light.');
+        break;
+      case 'thorns':
+        this.queue(`-${ev.damage} thorns`, 'dmg', 'foe');
+        break;
+      case 'grab':
+        this.showFlourish('🤏', 'Grasp', 'mind');
+        break;
       case 'foeGuard':
-        this.foeFloat(`⛨ ${ev.amount}`, 'guarded');
+        this.queue(`⛨ ${ev.amount}`, 'guarded', 'foe');
         break;
       case 'foeHeal':
-        if (ev.amount) this.foeFloat(`+${ev.amount}`, 'heal');
+        if (ev.amount) this.queue(`+${ev.amount}`, 'heal', 'foe');
         break;
       case 'foeCharge':
-        this.showBanner(`${foeName} gathers power!`, 'interrupt it with Thunderclap or Gale', 'theirs');
+        this.showBanner(`${foeName} gathers power!`, b.player.spells.lightning || b.player.spells.gale ? 'hit it hard to break it, or Lightning / Gale' : `deal ${ev.need} damage to break it`, 'theirs');
         break;
       case 'interrupt':
         this.showFlourish('⚡', 'Interrupted!', 'perfect');
         break;
-      case 'foeStunned':
-        this.foeFloat('Stunned', 'guarded');
+      case 'heal':
+        this.queue(`+${ev.amount}`, 'heal', 'me');
+        break;
+      case 'barrier':
+        this.queue(`⛨ +${ev.amount}`, 'barrier', 'me');
+        break;
+      case 'cleanse':
+        this.queue('Cleansed', 'heal', 'me');
         break;
       case 'burnTick':
-        if (ev.who === 'foe') this.foeFloat(`-${ev.amount} 🔥`, 'dmg burn');
-        else this.meFloat(`-${ev.amount} 🔥`, 'hurt');
+        if (ev.who === 'foe') this.queue(`-${ev.amount} 🔥`, 'dmg burn', 'foe');
+        else this.queue(`-${ev.amount} 🔥`, 'hurt', 'me');
+        break;
+      case 'noMana': {
+        const d = SPELLS[ev.spell];
+        this.showFlourish('◇', `Not enough mana for ${d.name}`, 'unknown');
+        break;
+      }
+      case 'unknownGesture':
+        if (ev.spell) {
+          const d = SPELLS[ev.spell];
+          this.showFlourish(d.glyph, `${d.name}?`, 'unknown');
+          this.setHint(`That is the gesture for <b>${d.name}</b>, but you have not learned it yet. Win battles to learn new spells.`);
+        }
+        break;
+      case 'tutorial':
+        this.tutorialHint(ev.step, keyboard);
         break;
       case 'victory':
         this.showBanner('Victory', `${foeName} is defeated`, 'victory');
@@ -318,31 +295,34 @@ export class Hud {
         this.showBanner('You have fallen', '', 'defeat');
         this.setHint(null);
         break;
+      default:
+        break;
     }
   }
 
-  private tutorialHint(duel: Duel, keyboard: boolean): void {
-    if (duel.turn === 1)
-      this.setHint(
-        keyboard
-          ? 'Your turn: take all the time you need. Cast <b>Firebolt</b>: press <kbd>1</kbd> or click it in your spellbook.'
-          : 'Your turn: take all the time you need. Cast <b>Firebolt</b>: 🤏 <b>pinch</b> your thumb and index finger together, then <b>let go</b>.',
-        true,
-      );
-    else if (duel.turn === 2)
-      this.setHint(
-        keyboard
-          ? 'Spells cost mana (the blue gems). <b>Meditate</b> restores 3 but uses your turn: press <kbd>2</kbd>.'
-          : 'Spells cost mana (the blue gems). <b>Meditate</b> restores 3 but uses your turn: ✊ raise your off-hand <b>fist</b> to shoulder height and hold it.',
-        true,
-      );
-    else this.setHint('Finish it off! Every spell you learn has its own gesture, shown in your spellbook.', false);
+  private tutorialHint(step: number, keyboard: boolean): void {
+    const hints = keyboard
+      ? [
+          'Your <b>mouse</b> is your casting hand: a wisp of light follows it.',
+          'Hold the <b>mouse button</b>: a flame gathers. Hold to let it grow, then <b>release</b> to throw it at the effigy. Flick the mouse as you let go to throw it faster.',
+          'It throws back! A <b>mark</b> shows where each bolt will land. Hold <kbd>Space</kbd> to raise your ward at the mouse, and cover the mark.',
+          'Blocked! Catch a bolt <b>dead centre</b> on your ward to reflect it back at the effigy. You can also knock bolts out of the air with your own fire.',
+          'Now finish it off. Every spell you learn has its own gesture, shown in your spellbook.',
+        ]
+      : [
+          'A wisp of light follows your <b>casting hand</b>. Point and move it around.',
+          '🤏 <b>Pinch</b> thumb and finger together: a flame gathers. Hold to let it grow, then <b>let go</b> to throw it where you point. A flick as you let go throws it faster.',
+          'It throws back! A <b>mark</b> shows where each bolt will land. ✋ Hold up an <b>open palm</b> (either hand) and move the golden shield over the mark.',
+          'Blocked! Catch a bolt <b>dead centre</b> on your shield to reflect it back. You can also knock bolts out of the air with your own fire.',
+          'Now finish it off. Every spell you learn has its own gesture, shown in your spellbook.',
+        ];
+    this.setHint(hints[step] ?? null, step < 4);
   }
 
   // --- per frame ------------------------------------------------------------------------------
 
-  update(duel: Duel, run: Run | null, intent: InputIntent, det: SpellGestureDetector, renderer: GameRenderer, dt: number, keyboard: boolean): void {
-    const f = duel.foe, p = duel.player;
+  update(b: Battle, run: Run | null, intent: InputIntent, det: SpellGestureDetector, renderer: GameRenderer, dt: number, keyboard: boolean): void {
+    const f = b.foe, p = b.player;
     // path
     if (run && run.current) {
       const cur = run.current;
@@ -364,91 +344,81 @@ export class Hud {
     const hpk = f.hp / f.maxHp;
     this.foeHp.style.transform = `scaleX(${hpk})`;
     this.foeGuard.style.transform = `scaleX(${Math.min(1, f.guard / f.maxHp)})`;
-    this.foeHpText.textContent = `${f.hp} / ${f.maxHp}${f.guard ? `  ⛨ ${f.guard}` : ''}`;
+    this.foeHpText.textContent = `${Math.ceil(f.hp)} / ${f.maxHp}${f.guard >= 1 ? `  ⛨ ${Math.ceil(f.guard)}` : ''}`;
     const fs: string[] = [];
     if (f.def.armor) fs.push(`<i class="st armor" title="Armour">🛡 ${Math.round(f.def.armor * 100)}%</i>`);
-    if (f.burn) fs.push(`<i class="st burn">🔥 ${f.burn}</i>`);
-    if (f.weak) fs.push(`<i class="st weak">Weak ${f.weak}</i>`);
-    if (f.chill) fs.push(`<i class="st chill">❄ Chilled</i>`);
-    if (f.stunned) fs.push(`<i class="st stun">✶ Stunned</i>`);
+    if (f.burn >= 1) fs.push(`<i class="st burn">🔥 ${Math.ceil(f.burn)}</i>`);
+    if (f.weak > 0) fs.push(`<i class="st weak">Weak</i>`);
+    if (f.chill > 0) fs.push(`<i class="st chill">❄ Chilled</i>`);
+    if (f.stun > 0) fs.push(`<i class="st stun">✶ Stunned</i>`);
     this.foeStatus.innerHTML = fs.join('');
-    const showIntent = !duel.over && duel.phase !== 'intro' && !f.stunned;
+    const charging = f.charging > 0;
+    const showIntent = !b.over && b.phase === 'fight' && f.stun <= 0 && !charging && !(b.tutorial && b.tutorialStep < 2);
     if (showIntent) {
-      const it = intentText(f.intent, duel.intentDamage());
-      this.intent.className = `intent ${it.cls}`;
-      this.intent.innerHTML = `<b>${it.icon}</b> ${it.text}`;
+      const it = intentText(f.intent, b.intentDamage());
+      const winding = f.state === 'windup';
+      this.intent.className = `intent ${it.cls} ${winding ? 'winding' : ''}`;
+      const span = this.intent.firstElementChild as HTMLElement;
+      const html = `<b>${it.icon}</b> ${it.text}`;
+      if (span.innerHTML !== html) span.innerHTML = html;
+      this.intentBar.style.transform = `scaleX(${winding ? Math.min(1, f.stateTime / Math.max(0.01, f.windup)) : 0})`;
     } else this.intent.className = 'intent hidden';
-    this.plate.classList.toggle('dead', duel.phase === 'victory');
+    this.breakBox.classList.toggle('hidden', !charging || b.over);
+    if (charging) {
+      this.breakFill.style.transform = `scaleX(${Math.min(1, f.breakDealt / f.breakNeed)})`;
+      this.breakTime.style.transform = `scaleX(${f.charging / f.chargeTotal})`;
+    }
+    this.plate.classList.toggle('dead', b.phase === 'victory');
 
-    // player
+    // you
     this.hp.style.transform = `scaleX(${p.hp / p.maxHp})`;
     this.barrier.style.transform = `scaleX(${Math.min(1, p.barrier / p.maxHp)})`;
-    this.hpText.textContent = `${p.hp} / ${p.maxHp}${p.barrier ? `  ⛨ ${p.barrier}` : ''}`;
+    this.hpText.textContent = `${Math.ceil(p.hp)} / ${p.maxHp}${p.barrier >= 1 ? `  ⛨ ${Math.ceil(p.barrier)}` : ''}`;
     this.me.classList.toggle('low', p.hp / p.maxHp < 0.3);
-    let gems = '';
-    for (let i = 0; i < p.maxMana; i++) gems += `<i class="${i < p.mana ? 'on' : ''}"></i>`;
-    this.mana.innerHTML = gems;
+    this.manaFill.style.transform = `scaleX(${p.mana / p.maxMana})`;
+    this.manaText.textContent = `${Math.floor(p.mana)} / ${p.maxMana}`;
+    this.mana.style.setProperty('--segs', String(p.maxMana));
     const ms: string[] = [];
     if (p.thorns) ms.push(`<i class="st thorns">🌿 Thorns ${p.thorns}</i>`);
-    if (p.burn) ms.push(`<i class="st burn">🔥 ${p.burn}</i>`);
-    if (p.weak) ms.push(`<i class="st weak">Weak ${p.weak}</i>`);
-    if (p.hex) ms.push(`<i class="st hex">Hexed ${p.hex}</i>`);
+    if (p.burn >= 1) ms.push(`<i class="st burn">🔥 ${Math.ceil(p.burn)}</i>`);
+    if (p.weak > 0) ms.push(`<i class="st weak">Weak ${Math.ceil(p.weak)}s</i>`);
+    if (p.hex > 0) ms.push(`<i class="st hex">Hexed ${Math.ceil(p.hex)}s</i>`);
     this.myStatus.innerHTML = ms.join('');
-    this.turnTag.textContent = duel.phase === 'player' ? 'Your turn' : duel.phase === 'foe' ? 'Defend!' : duel.phase === 'cast' ? 'Casting…' : '';
-    this.turnTag.className = `turn-tag ${duel.phase}`;
 
     // spellbook
     const order = spellbookOrder(p.spells);
-    const key = order.map((s) => `${s}${p.spells[s]}`).join(',') + `|${p.mana}|${duel.phase}|${duel.allowed?.join('.') ?? ''}|${keyboard}|${p.spells.holyWard ?? 0}`;
+    const mana = Math.floor(p.mana);
+    const key = order.map((s) => `${s}${p.spells[s]}`).join(',') + `|${mana}|${keyboard}|${p.spells.holyWard ?? 0}`;
     if (key !== this.bookKey) {
       this.bookKey = key;
       const rows = order.map((s, i) => {
         const d = SPELLS[s];
         const lvl = p.spells[s]!;
         const afford = p.mana >= d.mana;
-        const allowed = !duel.allowed || duel.allowed.includes(s);
-        const cls = [afford ? '' : 'poor', allowed ? '' : 'locked', duel.allowed?.includes(s) ? 'focus' : ''].join(' ');
-        const cost = d.mana ? '<i class="gem"></i>'.repeat(d.mana) : '<em>free</em>';
-        return `<div class="spell ${cls} ${d.school}" data-spell="${s}">
+        const cost = d.mana ? '<i class="gem"></i>'.repeat(d.mana) + (s === 'mend' ? '<em>/s</em>' : '') : '<em>free</em>';
+        const how = keyboard && s === 'firebolt' ? 'hold the mouse button, release to throw' : d.how;
+        return `<div class="spell ${afford ? '' : 'poor'} ${d.school}" data-spell="${s}">
           <kbd>${i + 1}</kbd><span class="glyph">${d.glyph}</span>
-          <span class="nm">${d.name}${lvl > 1 ? ' ' + ROMAN[lvl] : ''}<small>${d.how}</small></span>
+          <span class="nm">${d.name}${lvl > 1 ? ' ' + ROMAN[lvl] : ''}<small>${how}</small></span>
           <span class="cost">${cost}</span></div>`;
       });
-      const passive = p.spells.holyWard
-        ? `<div class="spell passive holy"><kbd>Q</kbd><span class="glyph">✋✋</span><span class="nm">Holy Ward<small>ward with both palms</small></span><span class="cost"><em>passive</em></span></div>`
-        : '';
-      const wardRow = `<div class="spell passive ward"><kbd>␣</kbd><span class="glyph">✋</span><span class="nm">Ward<small>${keyboard ? 'hold Space as blows land' : 'open palm toward the camera'}</small></span><span class="cost"><em>foe’s turn</em></span></div>`;
-      this.book.innerHTML = `<h4>Spellbook</h4>${rows.join('')}${wardRow}${passive}`;
+      const wardHow = p.spells.holyWard ? 'blessed: also stops curses' : keyboard ? 'hold Space: a shield at the mouse' : 'open palm: a shield where your hand is';
+      const wardRow = `<div class="spell passive ward"><kbd>␣</kbd><span class="glyph">✋</span><span class="nm">Ward<small>${wardHow}</small></span><span class="cost"><em>always</em></span></div>`;
+      this.book.innerHTML = `<h4>Spellbook</h4>${rows.join('')}${wardRow}`;
     }
-    this.book.classList.toggle('active', duel.phase === 'player');
+    this.book.classList.toggle('active', b.phase === 'fight');
 
-    // hold progress (two-hand and off-hand holds)
+    // hold progress (Ironbark, Starfall)
     let best: HoldId | null = null;
-    for (const h of Object.keys(det.holds) as HoldId[]) if (det.holds[h] > 0.08 && (!best || det.holds[h] > det.holds[best])) best = h;
-    if (best && duel.phase === 'player' && !keyboard) {
-      const known = !!p.spells[HOLD_SPELL[best]];
+    for (const h of Object.keys(HOLD_SPELL) as HoldId[]) if (det.holds[h] > 0.08 && (!best || det.holds[h] > det.holds[best])) best = h;
+    if (best && !keyboard && b.phase === 'fight') {
+      const sp = HOLD_SPELL[best]!;
+      const known = !!p.spells[sp];
       this.hold.classList.add('on');
-      this.holdLabel.textContent = `${HOLD_NAMES[best]}${known ? '' : ' (not learned)'}  ·  hold ${HOLD_TIME[best].toFixed(1)}s`;
+      this.holdLabel.textContent = `${SPELLS[sp].name}${known ? '' : ' (not learned)'}  ·  hold ${HOLD_TIME[best].toFixed(1)}s`;
       this.holdBar.style.transform = `scaleX(${det.holds[best]})`;
     } else this.hold.classList.remove('on');
-
-    // ward timing ring
-    const imp = duel.nextImpact;
-    if (imp && duel.phase === 'foe') {
-      const total = imp.at - imp.telegraphAt;
-      const left = Math.max(0, imp.at - duel.time);
-      const k = 1 - left / total;
-      this.wardRing.classList.add('on');
-      this.wardRing.classList.toggle('curse', imp.curse);
-      this.wardRing.classList.toggle('golden', left <= PERFECT_WINDOW);
-      this.wardRing.classList.toggle('up', intent.ward);
-      this.wardArc.setAttribute('stroke-dasharray', `${(k * 100).toFixed(1)} 100`);
-      const win = (PERFECT_WINDOW / total) * 100;
-      this.wardWindow.setAttribute('stroke-dasharray', `0 ${(100 - win).toFixed(1)} ${win.toFixed(1)} 0`);
-      this.wardLabel.textContent = imp.curse
-        ? p.spells.holyWard ? (keyboard ? 'Q: holy ward!' : 'BOTH palms!') : 'curse incoming'
-        : left <= PERFECT_WINDOW ? 'NOW!' : intent.ward ? 'too early…' : 'ward…';
-    } else this.wardRing.classList.remove('on');
+    void intent;
 
     // timers
     if (this.hintTimer !== Infinity) {
@@ -457,14 +427,21 @@ export class Hud {
     }
     this.flourishTimer -= dt;
     if (this.flourishTimer <= 0) this.flourish.classList.remove('show');
-    this.bannerTimer -= dt;
 
     // floating numbers
-    if (this.pendingFoe.length) {
-      const ok = renderer.foeScreen('chest', this.tmp);
-      for (const [text, cls] of this.pendingFoe) this.float(text, ok ? this.tmp.x : innerWidth / 2, ok ? this.tmp.y - 40 : innerHeight * 0.35, cls);
-      this.pendingFoe.length = 0;
+    for (const q of this.pending) {
+      if (q.at === 'foe') {
+        const ok = renderer.foeScreen('chest', this.tmp);
+        this.float(q.text, ok ? this.tmp.x : innerWidth / 2, ok ? this.tmp.y - 40 : innerHeight * 0.35, q.cls);
+      } else if (q.at === 'me') {
+        const r = this.me.getBoundingClientRect();
+        this.float(q.text, r.left + r.width * 0.5, r.top - 10, q.cls);
+      } else {
+        renderer.ndcToPx(q.at, this.tmp);
+        this.float(q.text, this.tmp.x, this.tmp.y - 20, q.cls, q.cls === 'shotdown' ? 0.6 : 1.1);
+      }
     }
+    this.pending.length = 0;
     for (let i = this.floats.length - 1; i >= 0; i--) {
       const fl = this.floats[i];
       fl.age += dt;
@@ -479,16 +456,5 @@ export class Hud {
         this.floats.splice(i, 1);
       }
     }
-  }
-
-  /** Small helper for the reward screen: describe a spell's numbers at a level. */
-  static spellNumbers(s: SpellId, lvl: number): string {
-    const d = SPELLS[s];
-    const parts: string[] = [];
-    if (d.damage) parts.push(`${scale(d.damage, lvl)} dmg`);
-    if (d.burn) parts.push(`burn ${scale(d.burn, lvl)}`);
-    if (d.heal) parts.push(`heal ${scale(d.heal, lvl)}`);
-    if (d.barrier) parts.push(`barrier ${scale(d.barrier, lvl)}`);
-    return parts.join(' · ');
   }
 }

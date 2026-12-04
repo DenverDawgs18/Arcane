@@ -1,9 +1,9 @@
-// App shell: screen flow (title → raise hands → calibrate → training → run of duels), the main
-// loop, and wiring between input, the duel, renderer, audio and UI.
+// App shell: screen flow (title → raise hands → calibrate → training → run of battles), the main
+// loop, and wiring between input, the battle, renderer, audio and UI.
 
 import './ui/style.css';
 import { AudioEngine } from './audio/audio';
-import { Duel, type DuelInput } from './game/duel';
+import { Battle, type BattleInput } from './game/battle';
 import { ACTS, TRAINING_FOE } from './game/foes';
 import { newPlayer, Run, type Reward } from './game/run';
 import { SPELLS, type SpellId } from './game/spells';
@@ -40,7 +40,7 @@ class App {
   debug = new DebugOverlay();
   state: AppState = 'title';
   run: Run | null = null;
-  duel: Duel | null = null;
+  duel: Battle | null = null;
   private last = performance.now();
   private trackingStarted = false;
   private keyboardMode = false;
@@ -289,7 +289,8 @@ class App {
       player = this.run.player;
     } else player = newPlayer();
     const foe = enc ? enc.foe : TRAINING_FOE;
-    this.duel = new Duel(player, foe, { power: enc && this.run ? this.run.power(enc) : 1, tutorial: this.training });
+    this.duel = new Battle(player, foe, { power: enc && this.run ? this.run.power(enc) : 1, tutorial: this.training });
+    this.duel.aspect = this.renderer.width / Math.max(1, this.renderer.height);
     this.overAt = -1;
     this.screens.hide();
     this.hud.reset();
@@ -400,13 +401,25 @@ class App {
   // Main loop
   // -------------------------------------------------------------------------------------------
 
-  private duelInput(intent: InputIntent): DuelInput {
+  private duelInput(intent: InputIntent): BattleInput {
     let cast: SpellId | null = this.hud.clicked;
     this.hud.clicked = null;
     if (!cast && intent.castSlot && this.duel) {
       cast = spellbookOrder(this.duel.player.spells)[intent.castSlot - 1] ?? null;
     }
-    return { gestures: intent.gestures, castSpell: cast, ward: intent.ward, holyWard: intent.holyWard };
+    return {
+      cursor: intent.aimActive ? { x: intent.aim.x, y: intent.aim.y } : null,
+      cursorVel: { x: intent.aimVel.x, y: intent.aimVel.y },
+      pinch: intent.fireHeld,
+      offPos: intent.offPos,
+      offPinch: intent.offPinch,
+      shields: intent.shields.map((p) => ({ x: p.x, y: p.y })),
+      gestures: [...intent.gestures],
+      flickFrom: intent.flickFrom,
+      circle: intent.circle,
+      channel: intent.channel,
+      castSpell: cast,
+    };
   }
 
   private frame(now: number): void {
@@ -437,8 +450,8 @@ class App {
       for (const ev of d.events) {
         this.audio.play(ev);
         this.hud.onEvent(ev, d, this.keyboardMode);
-        if (ev.type === 'foeTurn') this.audio.setMood('tense');
-        if (ev.type === 'playerTurn') this.audio.setMood('duel');
+        if (ev.type === 'foeCharge') this.audio.setMood('tense');
+        if (ev.type === 'interrupt' || ev.type === 'start') this.audio.setMood('duel');
         if (ev.type === 'victory' || ev.type === 'defeat') this.audio.setMood(ev.type === 'victory' ? 'calm' : 'off');
       }
       d.events.length = 0;
@@ -449,9 +462,9 @@ class App {
     }
 
     // Render
-    const wardShown = this.state === 'duel' && !!d && (d.phase === 'foe' || intent.ward);
-    this.renderer.render(this.state === 'duel' || this.state === 'paused' ? d : null, this.state === 'paused' ? 0 : dt, { up: wardShown && intent.ward, holy: intent.holyWard && !!d?.player.spells.holyWard });
-    this.audio.setWard(wardShown && intent.ward);
+    const inBattle = this.state === 'duel' || this.state === 'paused';
+    this.renderer.render(inBattle ? d : null, this.state === 'paused' ? 0 : dt);
+    this.audio.setWard(this.state === 'duel' && !!d && !d.over && d.hands.shields.length > 0);
     this.audio.update();
 
     // UI

@@ -90,12 +90,14 @@ export type InputSource = 'none' | 'hands' | 'mouse';
 
 /** Everything the game is allowed to know about the player's input, per render frame. */
 export interface InputIntent {
-  /** Pointer in NDC (-1..1, y up): the pinch cursor for menus and the spellbook. */
+  /** Pointer in NDC (-1..1, y up): the casting-hand cursor (or the mouse). */
   aim: Vec2;
+  /** Cursor velocity in NDC per second (for flings). */
+  aimVel: Vec2;
   /** Whether the aim is actively driven right now (hand visible / mouse in window). */
   aimActive: boolean;
   source: InputSource;
-  /** Pointer "click" (mouse button or hand pinch) — menus only. */
+  /** Casting-hand pinch (or mouse button): conjures and throws in battle, clicks in menus. */
   fireHeld: boolean;
   firePressed: boolean;
   fireReleased: boolean;
@@ -105,6 +107,16 @@ export interface InputIntent {
   castSlot: number | null;
   /** Ward: an open palm facing the camera (or Space held). */
   ward: boolean;
+  /** Where each open palm is on screen (NDC): one ward per palm. */
+  shields: Vec2[];
+  /** Off hand palm on screen (NDC), and whether it pinches (two-hand spells). */
+  offPos: Vec2 | null;
+  offPinch: boolean;
+  /** Palms held together (Mending Light). */
+  channel: boolean;
+  /** Where the cursor was just before the latest upward flick, and the latest drawn circle. */
+  flickFrom: Vec2 | null;
+  circle: { at: Vec2; r: number } | null;
   /** Holy ward: both palms (or Q held). */
   holyWard: boolean;
   /** Edge. */
@@ -119,6 +131,7 @@ export interface InputIntent {
 export function emptyIntent(): InputIntent {
   return {
     aim: { x: 0, y: 0 },
+    aimVel: { x: 0, y: 0 },
     aimActive: false,
     source: 'none',
     fireHeld: false,
@@ -127,6 +140,12 @@ export function emptyIntent(): InputIntent {
     gestures: [],
     castSlot: null,
     ward: false,
+    shields: [],
+    offPos: null,
+    offPinch: false,
+    channel: false,
+    flickFrom: null,
+    circle: null,
     holyWard: false,
     pause: false,
     pauseProgress: 0,

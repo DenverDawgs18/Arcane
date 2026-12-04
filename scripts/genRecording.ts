@@ -1,6 +1,7 @@
-// Generates public/recordings/demo.json: a synthetic landmark stream that plays through the
-// training duel (Firebolt pinch-taps, open-palm wards, an off-hand fist to Meditate) and shows
-// off a few other spell gestures (a sweep, an upward flick, a drawn circle).
+// Generates public/recordings/demo.json: a synthetic landmark stream for the real-time training
+// bout. The right hand points at the effigy and pinch-throws firebolts (pinch, hold to grow,
+// release); the left hand raises an open palm as a shield; between volleys it shows off a few
+// spell gestures (a sweep, an upward flick, a drawn circle).
 // Use with `?replay=recordings/demo.json&autostart`; also a smoke test of the gesture pipeline.
 
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -15,41 +16,39 @@ const IDLE: SynthHandSpec = { index: 'half', middle: 'half', ring: 'half', pinky
 const ramp = (t: number, a: number, b: number) => Math.min(1, Math.max(0, (t - a) / (b - a)));
 const within = (t: number, a: number, b: number) => t >= a && t < b;
 
-// Timeline (seconds). The duel paces itself, so wards are long enough to catch each blow.
-const TAPS = [4.6, 11.8, 17.6, 23.4, 29.2];
-const WARDS: [number, number][] = [[6.6, 8.6], [13.6, 15.6], [19.4, 21.4], [25.2, 27.2], [31, 33]];
-const MEDITATE: [number, number] = [9.4, 11.5];
-const SWIPE = 16.4;
+// Timeline (seconds). The bout runs in real time, so the shield is simply held up for long
+// stretches while the right hand keeps throwing.
+const THROWS = [2.6, 5.4, 8.2, 11, 13.8, 16.6, 28, 30.8, 33.6, 36.4];
+const HOLD = 0.6; // pinch held this long before the release throws
+const SHIELD: [number, number][] = [[6, 18.4], [27, 38]];
+const SWIPE = 19.6;
 const FLICK = 22.2;
-const CIRCLE: [number, number] = [34, 35.6];
+const CIRCLE: [number, number] = [24, 25.6];
 
 for (let i = 0; i < DURATION * FPS; i++) {
   const t = i / FPS;
-  let rx = 0.36 + Math.sin(t * 0.7) * 0.04;
-  let ry = 0.66 + Math.sin(t * 1.1) * 0.03;
+  // Cursor hovers over the effigy (≈ NDC 0, 0) with a little drift.
+  let rx = 0.4 + Math.sin(t * 0.7) * 0.03;
+  let ry = 0.67 + Math.sin(t * 1.1) * 0.025;
   let right: SynthHandSpec = { ...POSES.point };
   let left: SynthHandSpec = { ...IDLE };
-  const lx = 0.74;
-  let ly = 0.7;
+  const lx = 0.6 + Math.sin(t * 0.5) * 0.03;
+  const ly = 0.72;
 
-  for (const tap of TAPS) if (within(t, tap, tap + 0.3)) right = { ...POSES.pinch };
-  for (const [a, b] of WARDS) if (within(t, a, b)) left = { ...POSES.open };
-  if (within(t, ...MEDITATE)) {
-    left = { ...POSES.fist };
-    ly = 0.42;
-  }
+  for (const th of THROWS) if (within(t, th, th + HOLD)) right = { ...POSES.pinch };
+  for (const [a, b] of SHIELD) if (within(t, a, b)) left = { ...POSES.open };
   if (within(t, SWIPE - 0.3, SWIPE + 0.5)) {
     right = { ...POSES.open };
     rx = 0.55 - 0.3 * ramp(t, SWIPE, SWIPE + 0.25);
   }
   if (within(t, FLICK - 0.4, FLICK + 0.4)) {
     ry = 0.8 - 0.22 * ramp(t, FLICK, FLICK + 0.2);
-    rx = 0.36;
+    rx = 0.4;
   }
   if (within(t, ...CIRCLE)) {
     const a = (t - CIRCLE[0]) * Math.PI * 2 * 0.75;
-    rx = 0.36 + Math.cos(a) * 0.08;
-    ry = 0.66 + Math.sin(a) * 0.08;
+    rx = 0.4 + Math.cos(a) * 0.08;
+    ry = 0.67 + Math.sin(a) * 0.08;
   }
   const hands = [
     synthHand({ ...right, handedness: 'Right', x: rx, y: ry, scale: 0.13, aspect: ASPECT, noise: 0.008, seed: i * 2 + 1 }),

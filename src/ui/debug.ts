@@ -1,7 +1,7 @@
 // Debug overlay (D): frame timing, tracking stats, per-hand classifier output, and raw vs
 // filtered fingertip dots on screen.
 
-import type { Duel } from '../game/duel';
+import type { Battle } from '../game/battle';
 import type { InputManager } from '../input/inputManager';
 import type { HandGesture } from '../input/types';
 
@@ -49,7 +49,7 @@ export class DebugOverlay {
     }
   }
 
-  update(input: InputManager, duel: Duel | null, w: number, h: number, dt: number): void {
+  update(input: InputManager, duel: Battle | null, w: number, h: number, dt: number): void {
     if (!this.visible) return;
     this.acc += dt;
     const p = (n: { x: number; y: number }, el: HTMLDivElement) => {
@@ -77,7 +77,7 @@ export class DebugOverlay {
       `last gesture ${this.lastGesture}\n` +
       `intent       src=${it.source} aim=(${it.aim.x.toFixed(2)}, ${it.aim.y.toFixed(2)}) pinch=${it.fireHeld ? 1 : 0} ward=${it.ward ? 1 : 0} holy=${it.holyWard ? 1 : 0} lost=${it.handLost.toFixed(2)}\n` +
       `aim raw/filt (${input.rawAimNdc.x.toFixed(3)}, ${input.rawAimNdc.y.toFixed(3)}) / (${input.filteredAimNdc.x.toFixed(3)}, ${input.filteredAimNdc.y.toFixed(3)})   red=raw green=filtered\n` +
-      `duel         ${duel ? `phase=${duel.phase} turn=${duel.turn} foe=${duel.foe.def.name} ${duel.foe.hp}/${duel.foe.maxHp} you=${duel.player.hp}/${duel.player.maxHp} mana=${duel.player.mana}` : '—'}\n` +
+      `battle       ${duel ? `${duel.phase} foe=${duel.foe.def.name} ${Math.ceil(duel.foe.hp)}/${duel.foe.maxHp} ${duel.foe.state} you=${Math.ceil(duel.player.hp)}/${duel.player.maxHp} mana=${duel.player.mana.toFixed(1)} shots=${duel.foeShots.length}/${duel.myShots.length} charge=${duel.charge?.kind ?? '-'}` : '—'}\n` +
       `recording    ${input.recorder.recording ? `ON (${input.recorder.frameCount} frames)` : 'off (R)'}`;
     this.worst = 0;
   }

@@ -8,7 +8,7 @@ import { GestureRecognizer } from './gestures';
 import type { FrameSource } from './handTracker';
 import { LandmarkRecorder } from './replay';
 import { SpellGestureDetector, type SpellGestureId } from './spellGestures';
-import { emptyIntent, type GestureState, type InputIntent, type LandmarkFrame, type Vec2 } from './types';
+import { emptyIntent, type GestureState, type HandGesture, type InputIntent, type LandmarkFrame, type Vec2 } from './types';
 import type { Settings } from '../settings';
 import { storage } from '../settings';
 
@@ -97,6 +97,13 @@ export class InputManager {
   readonly filteredAimNdc: Vec2 = { x: 0, y: 0 };
   private aimLostSince = 0;
   private offLostSince = 0;
+  /** Recent cursor positions (render rate) for flings, flicks and drawn circles. */
+  private trail: { t: number; x: number; y: number }[] = [];
+  private palmAim: Vec2 = { x: 0, y: 0 };
+  private palmOff: Vec2 = { x: 0, y: 0 };
+  private palmAimOn = false;
+  private palmOffOn = false;
+  private lastPoll = 0;
 
   constructor(private settings: Settings, target: HTMLElement) {
     this.loadCalibration();
@@ -219,6 +226,9 @@ export class InputManager {
     }
     it.aim.x = this.aimNdc.x;
     it.aim.y = this.aimNdc.y;
+    const dt = this.lastPoll ? Math.min(0.1, (now - this.lastPoll) / 1000) : 0.016;
+    this.lastPoll = now;
+    this.updateTrail(now, it);
 
     const handFire = handsOn && g.aim.present && g.aim.pose === 'pinch';
     const fire = this.mouseDown || handFire;
@@ -230,9 +240,24 @@ export class InputManager {
     const hw = handsOn && this.spells.holyWard;
     it.holyWard = this.keys.has('KeyQ') || hw;
     it.ward = it.holyWard || this.keys.has('Space') || (handsOn && this.spells.ward);
+
+    // Wards sit where your open palms are; with the keyboard, Space raises one at the mouse.
+    it.shields.length = 0;
+    const palmUp = (h: HandGesture) => handsOn && h.present && h.pose === 'open' && h.palmFacing;
+    this.palmAimOn = this.trackPalm(g.aim, this.palmAim, this.palmAimOn, dt);
+    this.palmOffOn = this.trackPalm(g.off, this.palmOff, this.palmOffOn, dt);
+    if (palmUp(g.aim)) it.shields.push({ ...this.palmAim });
+    if (palmUp(g.off)) it.shields.push({ ...this.palmOff });
+    if (!it.shields.length && (this.keys.has('Space') || this.keys.has('KeyQ'))) it.shields.push({ x: it.aim.x, y: it.aim.y });
+    it.offPos = handsOn && g.off.present ? { ...this.palmOff } : null;
+    it.offPinch = handsOn && g.off.present && g.off.pose === 'pinch';
+    it.channel = handsOn && this.spells.channel;
+
     it.gestures.length = 0;
     it.gestures.push(...this.pendingGestures);
     this.pendingGestures.length = 0;
+    it.flickFrom = it.gestures.includes('flickUp') ? this.trailAt(now - 320) : null;
+    it.circle = it.gestures.includes('circle') ? this.trailCircle(now, 2200) : null;
     it.castSlot = this.pendingSlot;
     this.pendingSlot = null;
     it.pause = this.pendingPause;
@@ -253,6 +278,69 @@ export class InputManager {
       it.handLost = 0;
     }
     return it;
+  }
+
+  /** A hand's palm on screen: two-thirds of the way from the wrist to the fingertip, smoothed. */
+  private trackPalm(h: HandGesture, out: Vec2, was: boolean, dt: number): boolean {
+    if (!h.present) return false;
+    const px = h.wrist.x + (h.fingertip.x - h.wrist.x) * 0.62;
+    const py = h.wrist.y + (h.fingertip.y - h.wrist.y) * 0.62;
+    const m = this.calibration.map(px, py, { x: 0, y: 0 }, this.settings.aimSensitivity, 0.1);
+    if (!was) {
+      out.x = m.x;
+      out.y = m.y;
+    } else {
+      const k = 1 - Math.exp(-dt * 22);
+      out.x += (m.x - out.x) * k;
+      out.y += (m.y - out.y) * k;
+    }
+    return true;
+  }
+
+  private updateTrail(now: number, it: InputIntent): void {
+    const tr = this.trail;
+    if (it.aimActive) tr.push({ t: now, x: it.aim.x, y: it.aim.y });
+    else tr.length = 0;
+    while (tr.length && now - tr[0].t > 2600) tr.shift();
+    // velocity over the last ~90 ms
+    let vx = 0, vy = 0;
+    if (tr.length >= 2) {
+      const last = tr[tr.length - 1];
+      let i = tr.length - 2;
+      while (i > 0 && last.t - tr[i].t < 90) i--;
+      const a = tr[i];
+      const span = (last.t - a.t) / 1000;
+      if (span > 0.02) {
+        vx = (last.x - a.x) / span;
+        vy = (last.y - a.y) / span;
+      }
+    }
+    it.aimVel.x = vx;
+    it.aimVel.y = vy;
+  }
+
+  private trailAt(t: number): Vec2 | null {
+    if (!this.trail.length) return null;
+    let best = this.trail[0];
+    for (const p of this.trail) if (p.t <= t) best = p;
+    return { x: best.x, y: best.y };
+  }
+
+  /** Centre and mean radius of the cursor path over the last `win` ms (the circle you drew). */
+  private trailCircle(now: number, win: number): { at: Vec2; r: number } | null {
+    const pts = this.trail.filter((p) => now - p.t <= win);
+    if (pts.length < 6) return null;
+    let cx = 0, cy = 0;
+    for (const p of pts) {
+      cx += p.x;
+      cy += p.y;
+    }
+    cx /= pts.length;
+    cy /= pts.length;
+    const aspect = typeof window !== 'undefined' ? window.innerWidth / Math.max(1, window.innerHeight) : 16 / 9;
+    let r = 0;
+    for (const p of pts) r += Math.hypot((p.x - cx) * aspect, p.y - cy);
+    return { at: { x: cx, y: cy }, r: r / pts.length };
   }
 
   /** Clear latched edges (e.g. when switching screens). */

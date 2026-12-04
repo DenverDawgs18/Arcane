@@ -1,12 +1,13 @@
-// A roguelike run: three acts of duels, a reward draft after each win, the run ends when you fall.
+// A roguelike run: three acts of battles, a reward draft after each win, the run ends when you fall.
 
-import type { PlayerState } from './duel';
+import type { PlayerState } from './battle';
 import { ACTS, TRAINING_FOE, type FoeDef } from './foes';
 import { SPELLS, type SpellId } from './spells';
 
 export const START_HP = 50;
-export const START_MANA = 2;
 export const START_MAX_MANA = 5;
+export const START_REGEN = 0.55;
+export const FOCUS_REGEN = 0.1;
 export const MAX_SPELL_LEVEL = 3;
 export const BOSS_HEAL = 0.4;
 export const DUEL_HEAL = 0.1;
@@ -27,12 +28,14 @@ export function newPlayer(): PlayerState {
   return {
     hp: START_HP,
     maxHp: START_HP,
-    mana: START_MANA,
+    mana: START_MAX_MANA,
     maxMana: START_MAX_MANA,
-    spells: { firebolt: 1, meditate: 1 },
+    regen: START_REGEN,
+    spells: { firebolt: 1 },
     barrier: 0,
+    barrierTime: 0,
     thorns: 0,
-    thornsTurns: 0,
+    thornsTime: 0,
     burn: 0,
     weak: 0,
     hex: 0,
@@ -85,10 +88,11 @@ export class Run {
   /** Reset per-duel state on the player. */
   prepareDuel(): void {
     const p = this.player;
-    p.mana = START_MANA;
+    p.mana = p.maxMana;
     p.barrier = 0;
+    p.barrierTime = 0;
     p.thorns = 0;
-    p.thornsTurns = 0;
+    p.thornsTime = 0;
     p.burn = 0;
     p.weak = 0;
     p.hex = 0;
@@ -109,7 +113,7 @@ export class Run {
     const p = this.player;
     const unknown = (Object.keys(SPELLS) as SpellId[]).filter((s) => SPELLS[s].draftable && !p.spells[s]);
     const upgradable = (Object.keys(SPELLS) as SpellId[]).filter(
-      (s) => p.spells[s] && p.spells[s]! < MAX_SPELL_LEVEL && SPELLS[s].gesture && s !== 'meditate',
+      (s) => p.spells[s] && p.spells[s]! < MAX_SPELL_LEVEL && s !== 'holyWard',
     );
     const pick = <T>(arr: T[]): T | undefined => (arr.length ? arr.splice(Math.floor(this.rand() * arr.length), 1)[0] : undefined);
     const out: Reward[] = [];
@@ -145,6 +149,7 @@ export class Run {
         break;
       case 'focus':
         p.maxMana += 1;
+        p.regen += FOCUS_REGEN;
         break;
     }
   }
@@ -174,6 +179,6 @@ export function rewardDesc(r: Reward): string {
     case 'vigor':
       return `+${r.amount} maximum health, and heal ${r.amount}.`;
     case 'focus':
-      return '+1 maximum mana.';
+      return '+1 maximum mana, and mana returns faster.';
   }
 }

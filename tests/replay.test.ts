@@ -7,7 +7,7 @@ import type { Recording } from '../src/input/types';
 const PATH = 'public/recordings/demo.json';
 
 describe('demo recording through the gesture pipeline', () => {
-  it.skipIf(!existsSync(PATH))('performs the spell gestures the training duel needs (and a few more)', () => {
+  it.skipIf(!existsSync(PATH))('performs the spell gestures the training bout needs (and a few more)', () => {
     const rec = JSON.parse(readFileSync(PATH, 'utf8')) as Recording;
     const r = new GestureRecognizer({ aimHand: 'Right' });
     const det = new SpellGestureDetector();
@@ -20,13 +20,13 @@ describe('demo recording through the gesture pipeline', () => {
       det.events.length = 0;
       if (det.ward) wardFrames++;
     }
-    expect(count.pinchTap).toBe(5);
-    expect(count.meditate).toBe(1);
+    expect(count.pinchTap).toBe(10);
+    expect(count.meditate ?? 0).toBe(0);
     expect(count.swipe).toBe(1);
     expect(count.flickUp).toBe(1);
     expect(count.circle).toBeGreaterThanOrEqual(1);
     expect(count.pinchPull ?? 0).toBe(0);
     expect(count.slamDown ?? 0).toBe(0);
-    expect(wardFrames).toBeGreaterThan(5 * 50);
+    expect(wardFrames).toBeGreaterThan(20 * 30);
   });
 });

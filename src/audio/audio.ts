@@ -1,7 +1,7 @@
 // Every sound is synthesized with the Web Audio API: no asset files.
 // A plucked-string-and-frame-drum score in D Dorian, bells, fire, ice, thunder and sword clangs.
 
-import type { DuelEvent } from '../game/duel';
+import type { BattleEvent } from '../game/battle';
 import { SPELLS } from '../game/spells';
 
 const D = 146.83; // D3
@@ -321,63 +321,83 @@ export class AudioEngine {
 
   // --- event sounds ---------------------------------------------------------------------------
 
-  play(ev: DuelEvent): void {
+  play(ev: BattleEvent): void {
     if (!this.ctx) return;
     const o = this.out(0.3);
+    const now = this.ctx.currentTime;
     switch (ev.type) {
-      case 'playerTurn':
-        this.pluck(note(0, 1), this.ctx.currentTime, 0.1, o, 1.2);
-        this.pluck(note(4, 1), this.ctx.currentTime + 0.05, 0.08, o, 1.2);
-        this.pluck(note(7, 1), this.ctx.currentTime + 0.1, 0.07, o, 1.4);
+      case 'start':
+        this.drum(now, 0.5, true);
+        this.pluck(note(0, 1), now, 0.1, o, 1.2);
+        this.pluck(note(4, 1), now + 0.05, 0.08, o, 1.2);
         break;
-      case 'foeTurn':
-        this.drum(this.ctx.currentTime, 0.5, true);
+      case 'throw':
+        if (ev.shot.kind === 'fire') {
+          this.noise(0.35, 0.22 + ev.shot.size, 'bandpass', 500, 2600, 0.8, o);
+          this.tone('sawtooth', 120, 260, 0.25, 0.04, o);
+        } else if (ev.shot.kind === 'reflect') {
+          this.tone('sine', note(7, 2), note(7, 3), 0.3, 0.06, o);
+        } else if (ev.shot.kind === 'hurl') {
+          this.noise(0.3, 0.25, 'bandpass', 300, 2000, 1.5, o);
+        }
         break;
       case 'cast':
         this.castSound(ev.spell);
         break;
-      case 'spellImpact':
+      case 'foeHit':
         this.impactSound(ev.spell, ev.damage + ev.absorbed);
         break;
-      case 'meditate':
-        this.bell(note(0, 1), 0.12, this.out(0.7), 0, 3.5, [1, 2.71, 5.2]);
+      case 'miss':
+        this.noise(0.25, 0.08, 'lowpass', 1200, 300, 1, o);
+        break;
+      case 'shotDown':
+        this.noise(0.18, 0.3, 'highpass', 2500, 1200, 1, o);
+        this.bell(note(ev.by === 'sigil' ? 4 : 2, 2), 0.05, o, 0, 0.5, [1, 2.3, 3.8]);
+        break;
+      case 'grab':
+        this.tone('sine', note(0, 1), note(7, 1), 0.3, 0.06, this.out(0.6));
         break;
       case 'unknownGesture':
       case 'noMana':
-      case 'notAllowed':
-        this.pluck(note(0, -1), this.ctx.currentTime, 0.12, o, 0.25, 600);
-        this.pluck(note(1, -1), this.ctx.currentTime + 0.08, 0.1, o, 0.25, 600);
+        this.pluck(note(0, -1), now, 0.12, o, 0.25, 600);
+        this.pluck(note(1, -1), now + 0.08, 0.1, o, 0.25, 600);
         break;
-      case 'telegraph':
-        if (ev.curse) {
-          this.tone('sawtooth', note(1, 0), note(1, 0) * 0.94, 1.0, 0.06, this.out(0.6), 0, 0.2);
-          this.tone('sawtooth', note(1, 0) * 1.414, note(1, 0) * 1.4, 1.0, 0.05, this.out(0.6), 0, 0.2);
-        } else {
-          // a warning horn-ish swell that peaks as the blow is about to land
-          const f = ev.hit === 0 ? note(0, -1) : note(2, -1);
-          this.tone('sawtooth', f, f * 1.06, ev.windup + ev.travel * 0.6, 0.05, this.out(0.3), 0, ev.windup * 0.8);
-          this.noise(0.3, 0.12, 'bandpass', 600, 300, 1, o, ev.windup);
+      case 'foeWindup': {
+        const m = ev.move;
+        if (m.kind === 'curse') {
+          this.tone('sawtooth', note(1, 0), note(1, 0) * 0.94, ev.windup + 0.6, 0.05, this.out(0.6), 0, 0.2);
+        } else if (m.kind === 'attack') {
+          const f = m.style === 'melee' ? note(0, -1) : note(2, -1);
+          this.tone('sawtooth', f, f * 1.06, ev.windup + 0.2, 0.04, this.out(0.3), 0, ev.windup * 0.8);
         }
         break;
-      case 'impact':
-        if (ev.curse) {
-          if (ev.cursed) this.tone('sawtooth', 220, 70, 0.8, 0.12, this.out(0.5));
-          else this.bell(note(7, 2), 0.1, this.out(0.6), 0, 1.5);
-          break;
-        }
+      }
+      case 'foeShot':
+        if (ev.shot.kind === 'ember') this.noise(0.15, 0.06, 'bandpass', 1800, 900, 1, o);
+        else if (ev.shot.kind !== 'melee') this.noise(0.3, 0.12, 'bandpass', 700, 1600, 1.5, o);
+        break;
+      case 'lunge':
+        this.noise(0.3, 0.12, 'bandpass', 600, 300, 1, o, ev.travel * 0.6);
+        break;
+      case 'blocked':
         if (ev.result === 'perfect') {
-          // bright clang + shimmer
           this.bell(note(4, 2), 0.16, this.out(0.6), 0, 1.6, [1, 2.4, 3.9, 5.3]);
           this.noise(0.15, 0.25, 'highpass', 6000, 3000, 0.7, o);
           this.tone('sine', note(7, 2), note(7, 3), 0.4, 0.06, o, 0.05);
-        } else if (ev.result === 'ward') {
-          this.bell(note(0, 1) * 1.07, 0.14, this.out(0.4), 0, 0.7, [1, 2.3, 3.7, 4.9]);
-          this.noise(0.12, 0.3, 'bandpass', 2500, 1200, 2, o);
         } else {
-          this.tone('sine', 120, 40, 0.35, 0.5, o);
-          this.noise(0.25, 0.4, 'lowpass', 1500, 200, 1, o);
+          this.bell(note(0, 1) * 1.07, 0.12, this.out(0.4), 0, 0.6, [1, 2.3, 3.7, 4.9]);
+          this.noise(0.1, 0.25, 'bandpass', 2500, 1200, 2, o);
         }
-        if (ev.thorns > 0) this.noise(0.2, 0.2, 'bandpass', 900, 500, 3, o, 0.05);
+        break;
+      case 'hurt':
+        this.tone('sine', 120, 40, 0.35, 0.3 + Math.min(0.3, ev.damage / 30), o);
+        this.noise(0.25, 0.35, 'lowpass', 1500, 200, 1, o);
+        break;
+      case 'cursed':
+        this.tone('sawtooth', 220, 70, 0.8, 0.12, this.out(0.5));
+        break;
+      case 'thorns':
+        this.noise(0.2, 0.2, 'bandpass', 900, 500, 3, o);
         break;
       case 'foeGuard':
         this.tone('square', 180, 160, 0.12, 0.1, o);
@@ -387,18 +407,21 @@ export class AudioEngine {
         for (let i = 0; i < 5; i++) this.tone('sine', 300 + i * 60, 500 + i * 90, 0.18, 0.05, o, i * 0.08);
         break;
       case 'foeCharge':
-        this.tone('sawtooth', 50, 110, 1.2, 0.15, this.out(0.5), 0, 0.8);
-        this.noise(1.2, 0.15, 'lowpass', 200, 800, 2, o, 0, 0.8);
+        this.tone('sawtooth', 50, 110, ev.time, 0.15, this.out(0.5), 0, ev.time * 0.8);
+        this.noise(ev.time, 0.12, 'lowpass', 200, 800, 2, o, 0, ev.time * 0.8);
         break;
       case 'interrupt':
         this.noise(0.2, 0.4, 'highpass', 3000, 1500, 1, o);
         this.bell(note(5, 2), 0.1, o, 0.02, 1);
         break;
-      case 'foeStunned':
-        for (let i = 0; i < 3; i++) this.tone('sine', 1400 - i * 200, 1300 - i * 200, 0.12, 0.05, o, i * 0.1);
+      case 'heal':
+        this.tone('sine', note(4, 2), note(4, 2), 0.4, 0.03, this.out(0.7));
         break;
       case 'burnTick':
-        this.noise(0.5, 0.18, 'bandpass', 2000, 900, 0.8, o);
+        this.noise(0.4, 0.12, 'bandpass', 2000, 900, 0.8, o);
+        break;
+      case 'tutorial':
+        this.pluck(note(4, 1), now, 0.08, o, 0.8);
         break;
       case 'victory':
         this.fanfare();
@@ -466,7 +489,7 @@ export class AudioEngine {
         this.noise(0.2, 0.3, 'highpass', 4000, 2000, 1, o);
         this.bell(note(4, 3), 0.05, o, 0, 0.6, [1, 1.4, 2.2, 3.3]);
         break;
-      case 'thunder':
+      case 'lightning':
         this.noise(0.08, 0.6, 'highpass', 3000, 1500, 0.7, o);
         this.noise(1.8, 0.5, 'lowpass', 700, 60, 1, this.out(0.6), 0.03);
         this.tone('sine', 60, 30, 1.0, 0.4, o);

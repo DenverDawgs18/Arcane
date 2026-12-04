@@ -1,18 +1,20 @@
-// The spellbook: every spell, the gesture that casts it, and what it does.
+// The spellbook: every spell, how your hands cast it, and what it does. The battle is real time:
+// Firebolt and the Ward are driven continuously by your hands; the others are triggered by a
+// gesture (or, for Lightning, Grasp and Mending Light, held and shaped by your hands).
 
 import type { SpellGestureId } from '../input/spellGestures';
 
 export type SpellId =
   | 'firebolt'
-  | 'meditate'
-  | 'flameWave'
   | 'frostLance'
-  | 'thunder'
+  | 'flameWave'
   | 'sigil'
-  | 'mend'
-  | 'ironbark'
+  | 'lightning'
+  | 'grasp'
   | 'gale'
   | 'leech'
+  | 'mend'
+  | 'ironbark'
   | 'starfall'
   | 'holyWard';
 
@@ -21,25 +23,15 @@ export type School = 'fire' | 'frost' | 'storm' | 'ward' | 'life' | 'nature' | '
 export interface SpellDef {
   id: SpellId;
   name: string;
-  /** null for passives (Holy Ward). */
+  /** The discrete gesture that triggers it, or null when it is driven continuously (or passive). */
   gesture: SpellGestureId | null;
   /** Short human description of the gesture. */
   how: string;
   /** Emoji-ish glyph for the gesture. */
   glyph: string;
+  /** Mana cost (per second for channelled spells). */
   mana: number;
   school: School;
-  /** Base numbers; scaled by level. */
-  damage?: number;
-  burn?: number;
-  heal?: number;
-  barrier?: number;
-  thorns?: number;
-  weak?: number;
-  chill?: boolean;
-  interrupt?: boolean;
-  /** Seconds from cast to impact (animation pacing). */
-  flight: number;
   desc: (lvl: number) => string;
   /** Can appear as a reward. */
   draftable: boolean;
@@ -47,71 +39,72 @@ export interface SpellDef {
 
 export const LEVEL_SCALE = 0.35;
 export const scale = (base: number, lvl: number) => Math.round(base * (1 + LEVEL_SCALE * (lvl - 1)));
+export const scaleF = (base: number, lvl: number) => base * (1 + LEVEL_SCALE * (lvl - 1));
 
 export const SPELLS: Record<SpellId, SpellDef> = {
   firebolt: {
-    id: 'firebolt', name: 'Firebolt', gesture: 'pinchTap', how: 'Pinch thumb and finger, then release', glyph: '🤏',
-    mana: 0, school: 'fire', damage: 6, flight: 0.55, draftable: true,
-    desc: (l) => `Hurl a bolt of flame for ${scale(6, l)} damage.`,
+    id: 'firebolt', name: 'Firebolt', gesture: null, how: 'Pinch to conjure, release to throw', glyph: '🤏',
+    mana: 0, school: 'fire', draftable: true,
+    desc: (l) => `Pinch and a flame gathers at your fingertips; hold to let it grow, then let go (or fling) to throw it where you point. ${scale(4, l)} to ${scale(10, l)} damage. It can knock enemy bolts out of the air.`,
   },
-  meditate: {
-    id: 'meditate', name: 'Meditate', gesture: 'meditate', how: 'Raise your off-hand fist to shoulder height and hold it', glyph: '✊',
-    mana: 0, school: 'mind', flight: 0.5, draftable: false,
-    desc: () => 'Gather your will: regain 3 mana. Ends your turn.',
+  frostLance: {
+    id: 'frostLance', name: 'Frost Lance', gesture: 'flickUp', how: 'Point, then flick your finger up', glyph: '☝️↑',
+    mana: 1, school: 'frost', draftable: true,
+    desc: (l) => `A lance of ice flies where you were pointing: ${scale(8, l)} damage, shatters every bolt in its path, and Chills the foe (slower for 4 s).`,
   },
   flameWave: {
     id: 'flameWave', name: 'Wave of Flame', gesture: 'swipe', how: 'Sweep your open palm sideways', glyph: '✋↔',
-    mana: 1, school: 'fire', damage: 4, burn: 4, flight: 0.7, draftable: true,
-    desc: (l) => `A sheet of fire: ${scale(4, l)} damage and Burn ${scale(4, l)} (burn deals its value each turn, then fades).`,
-  },
-  frostLance: {
-    id: 'frostLance', name: 'Frost Lance', gesture: 'flickUp', how: 'Point, then flick your finger upward', glyph: '☝️↑',
-    mana: 1, school: 'frost', damage: 8, chill: true, flight: 0.5, draftable: true,
-    desc: (l) => `${scale(8, l)} damage and Chill: the foe's next attack deals half damage.`,
-  },
-  thunder: {
-    id: 'thunder', name: 'Thunderclap', gesture: 'slamDown', how: 'Slam your fist downward', glyph: '✊↓',
-    mana: 2, school: 'storm', damage: 13, interrupt: true, flight: 0.35, draftable: true,
-    desc: (l) => `Call lightning for ${scale(13, l)} damage. Stuns a foe that is gathering power.`,
+    mana: 2, school: 'fire', draftable: true,
+    desc: (l) => `A wall of fire rolls out at the height of your hand, burning up every bolt it meets, then the foe: ${scale(5, l)} damage and Burn ${scale(6, l)}.`,
   },
   sigil: {
-    id: 'sigil', name: 'Sigil of Warding', gesture: 'circle', how: 'Draw a circle with your index finger', glyph: '☝️⟳',
-    mana: 1, school: 'ward', barrier: 10, flight: 0.6, draftable: true,
-    desc: (l) => `Inscribe a sigil: gain ${scale(10, l)} Barrier until your next turn.`,
+    id: 'sigil', name: 'Sigil of Warding', gesture: 'circle', how: 'Draw a circle in the air', glyph: '☝️⟳',
+    mana: 1, school: 'ward', draftable: true,
+    desc: (l) => `The circle you draw becomes a burning sigil, right where you drew it and as big as you drew it. For ${5 + (l - 1) * 2} s it stops every bolt and curse that flies through it.`,
   },
-  mend: {
-    id: 'mend', name: 'Mending Light', gesture: 'palmsTogether', how: 'Hold both palms together', glyph: '🙏',
-    mana: 2, school: 'life', heal: 12, flight: 0.8, draftable: true,
-    desc: (l) => `Heal ${scale(12, l)} and cleanse burns, weakness and hexes.`,
+  lightning: {
+    id: 'lightning', name: 'Chain Lightning', gesture: null, how: 'Pinch with both hands, pull apart, let go', glyph: '🤏⚡🤏',
+    mana: 2, school: 'storm', draftable: true,
+    desc: (l) => `Lightning crackles between your hands; the further apart you stretch it, the harder it strikes (up to ${scale(20, l)}). Always interrupts and stuns.`,
   },
-  ironbark: {
-    id: 'ironbark', name: 'Ironbark', gesture: 'fistsTogether', how: 'Hold both fists together', glyph: '✊✊',
-    mana: 2, school: 'nature', barrier: 8, thorns: 3, flight: 0.7, draftable: true,
-    desc: (l) => `Bark armour: ${scale(8, l)} Barrier and Thorns ${scale(3, l)} for 2 turns (strike back when hit).`,
+  grasp: {
+    id: 'grasp', name: 'Grasp', gesture: null, how: 'Pinch an incoming bolt, then throw it back', glyph: '🤏↺',
+    mana: 1, school: 'mind', draftable: true,
+    desc: (l) => `Pinch an enemy bolt in mid-air to seize it. It follows your hand until you let go, then flies back at its owner for ${Math.round((1.5 + 0.35 * (l - 1)) * 100)}% damage.`,
   },
   gale: {
     id: 'gale', name: 'Gale', gesture: 'push', how: 'Push both palms toward the screen', glyph: '🤲⇢',
-    mana: 1, school: 'wind', damage: 4, weak: 2, interrupt: true, flight: 0.45, draftable: true,
-    desc: (l) => `A howling gust: ${scale(4, l)} damage, Weak for 2 turns, and breaks a foe's gathering power.`,
+    mana: 2, school: 'wind', draftable: true,
+    desc: (l) => `A howling gust blows every bolt out of the air, staggers the foe (interrupts) and leaves it Weak: ${scale(4, l)} damage.`,
   },
   leech: {
     id: 'leech', name: 'Leech Life', gesture: 'pinchPull', how: 'Pinch, then pull your hand back toward you', glyph: '🤏↩',
-    mana: 2, school: 'blood', damage: 7, heal: 7, flight: 0.8, draftable: true,
-    desc: (l) => `Draw out ${scale(7, l)} life: deal it as damage and heal the same.`,
+    mana: 2, school: 'blood', draftable: true,
+    desc: (l) => `A blood tether: for 3 s drain ${scale(3, l)} life a second from the foe into yourself.`,
+  },
+  mend: {
+    id: 'mend', name: 'Mending Light', gesture: null, how: 'Hold both palms together', glyph: '🙏',
+    mana: 1, school: 'life', draftable: true,
+    desc: (l) => `Light gathers between your palms for as long as you hold them together: heal ${scale(6, l)} a second for 1 mana a second. Cleanses burns, weakness and hexes.`,
+  },
+  ironbark: {
+    id: 'ironbark', name: 'Ironbark', gesture: 'fistsTogether', how: 'Hold both fists together', glyph: '✊✊',
+    mana: 2, school: 'nature', draftable: true,
+    desc: (l) => `Bark armour for 10 s: ${scale(12, l)} Barrier and Thorns ${scale(3, l)} (melee attackers are hurt).`,
   },
   starfall: {
-    id: 'starfall', name: 'Starfall', gesture: 'palmsRaised', how: 'Raise both open palms up high, beside your head', glyph: '🙌',
-    mana: 3, school: 'star', damage: 24, flight: 1.0, draftable: true,
-    desc: (l) => `Call down the stars for ${scale(24, l)} damage.`,
+    id: 'starfall', name: 'Starfall', gesture: 'palmsRaised', how: 'Raise both open palms beside your head', glyph: '🙌',
+    mana: 4, school: 'star', draftable: true,
+    desc: (l) => `Call down eight falling stars on the foe: ${scale(28, l)} damage in all.`,
   },
   holyWard: {
-    id: 'holyWard', name: 'Holy Ward', gesture: null, how: 'Ward with BOTH palms', glyph: '✋✋',
-    mana: 0, school: 'holy', flight: 0, draftable: true,
-    desc: () => 'Passive. Warding with both palms also blocks curses, and perfect wards strike back twice as hard.',
+    id: 'holyWard', name: 'Holy Ward', gesture: null, how: 'Passive: your ward is blessed', glyph: '✋✨',
+    mana: 0, school: 'holy', draftable: true,
+    desc: () => 'Passive. Your ward also stops curses, and bolts you reflect strike back twice as hard.',
   },
 };
 
-/** The gesture that triggers each spell, as a lookup. */
+/** The spell a discrete gesture casts, if known. */
 export function spellForGesture(g: SpellGestureId, known: Partial<Record<SpellId, number>>): SpellId | null {
   for (const s of Object.values(SPELLS)) if (s.gesture === g && known[s.id]) return s.id;
   return null;

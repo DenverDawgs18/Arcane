@@ -103,6 +103,8 @@ export class SpellGestureDetector {
   pinchHold = 0;
   ward = false;
   holyWard = false;
+  /** Palms held together right now (Mending Light channels while this is true). */
+  channel = false;
   /** Seconds the current ward has been up (resets on lowering). */
   wardSince = -1;
 
@@ -199,7 +201,9 @@ export class SpellGestureDetector {
     const raised = both && A.wrist.y < high && O.wrist.y < high;
     const apart = dist >= STARFALL_APART;
     this.twoHand('palmsRaised', both && isOpenish(A) && isOpenish(O) && raised && apart, graced, dt, t);
-    this.twoHand('palmsTogether', both && isOpen(A) && isOpen(O) && dist < 0.3 && !(raised && apart), graced, dt, t);
+    const together = both && isOpen(A) && isOpen(O) && dist < 0.3 && !(raised && apart);
+    this.channel = together || (graced && this.channel);
+    this.twoHand('palmsTogether', together, graced, dt, t);
     this.twoHand('fistsTogether', both && isFist(A) && isFist(O) && dist < 0.3 && !raised, graced, dt, t);
     // Meditate ends your turn, so it must be deliberate: a resting or half-curled off hand reads
     // as a fist all the time. Require the fist raised to shoulder height, and drop progress fast.

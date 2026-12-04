@@ -124,7 +124,18 @@ kbd {
   background: rgba(0, 0, 0, 0.55);
   border: 1px solid #6a5a3a;
 }
+.intent { position: relative; overflow: hidden; }
+.intent.hidden { visibility: hidden; }
 .intent b { font-size: 16px; margin-right: 4px; }
+.intent small { opacity: 0.7; font-style: italic; margin-left: 6px; }
+.intent .wind { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: currentColor; transform-origin: left; transform: scaleX(0); opacity: 0.85; }
+.intent.winding { box-shadow: 0 0 14px currentColor; }
+.break { margin-top: 8px; }
+.break.hidden { display: none; }
+.break small { display: block; font-family: var(--serif); font-size: 12px; letter-spacing: 0.25em; text-transform: uppercase; color: #ffe08a; text-shadow: 0 0 8px #a07a10; margin-bottom: 4px; }
+.break .bar { height: 8px; margin-top: 3px; }
+.break .bar.brk .fill { background: linear-gradient(180deg, #fff6c0, #e0b040); }
+.break .bar.time .fill { background: linear-gradient(180deg, #ff8a5a, #8a1a14); transition: none; }
 .intent.attack { border-color: #a04030; color: #ffd0c0; }
 .intent.heavy { border-color: var(--blood-hi); color: #fff; background: rgba(120, 10, 10, 0.6); animation: throb 0.9s ease-in-out infinite; }
 .intent.guard { border-color: #5a7aa0; color: #d0e0ff; }
@@ -148,11 +159,11 @@ kbd {
 .me .bar { height: 22px; }
 .me.low .bar.hp { animation: lowhp 0.8s ease-in-out infinite; }
 @keyframes lowhp { 50% { box-shadow: 0 0 0 1px var(--blood-hi), 0 0 16px var(--blood-hi); } }
-.turn-tag { font-family: var(--serif); font-size: 13px; letter-spacing: 0.3em; text-transform: uppercase; color: var(--dim); margin-bottom: 8px; min-height: 16px; }
-.turn-tag.player { color: var(--gold-hi); }
-.turn-tag.foe { color: var(--blood-hi); }
-.mana { display: flex; gap: 6px; margin-top: 10px; }
-.mana i, .gem {
+.bar.mana { height: 14px; margin-top: 8px; --segs: 5; }
+.bar.mana .fill { background: linear-gradient(180deg, var(--mana-hi), var(--mana) 55%, #1a3a8a); box-shadow: 0 0 10px rgba(74, 138, 255, 0.7); transition: none; }
+.bar.mana .ticks { position: absolute; inset: 0; background: repeating-linear-gradient(90deg, transparent 0 calc(100% / var(--segs) - 2px), rgba(0, 0, 0, 0.7) calc(100% / var(--segs) - 2px) calc(100% / var(--segs))); }
+.bar.mana span { font-size: 10px; }
+.gem {
   display: inline-block;
   width: 16px;
   height: 16px;
@@ -161,7 +172,7 @@ kbd {
   background: #101826;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
-.mana i.on, .gem { background: linear-gradient(135deg, var(--mana-hi), var(--mana) 50%, #1a3a8a); box-shadow: 0 0 8px rgba(74, 138, 255, 0.7); }
+.gem { background: linear-gradient(135deg, var(--mana-hi), var(--mana) 50%, #1a3a8a); box-shadow: 0 0 8px rgba(74, 138, 255, 0.7); }
 .gem { width: 9px; height: 9px; margin: 0 2px; }
 .me .statuses { justify-content: flex-start; }
 
@@ -330,32 +341,6 @@ kbd {
 .hold-bar { width: 260px; height: 8px; border-radius: 4px; border: 1px solid var(--gold-lo); background: rgba(0, 0, 0, 0.6); overflow: hidden; }
 .hold-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--gold-lo), var(--gold-hi)); transform-origin: left; }
 
-/* ward timing ring */
-.ward-ring {
-  position: absolute;
-  left: 50%;
-  top: 62%;
-  width: 130px;
-  height: 130px;
-  margin: -65px 0 0 -65px;
-  opacity: 0;
-  transition: opacity 0.15s;
-  text-align: center;
-}
-.ward-ring.on { opacity: 1; }
-.ward-ring svg { width: 100%; height: 100%; overflow: visible; }
-.ward-ring circle { fill: none; }
-.ward-ring .track { stroke: rgba(0, 0, 0, 0.55); stroke-width: 10; }
-.ward-ring .window { stroke: rgba(255, 224, 138, 0.45); stroke-width: 10; }
-.ward-ring .arc { stroke: var(--blood-hi); stroke-width: 6; stroke-linecap: round; filter: drop-shadow(0 0 4px var(--blood-hi)); }
-.ward-ring text { font-size: 34px; fill: rgba(255, 224, 138, 0.5); }
-.ward-ring.golden .arc { stroke: var(--gold-hi); filter: drop-shadow(0 0 8px var(--gold-hi)); }
-.ward-ring.golden text { fill: #fff; }
-.ward-ring.up text { fill: var(--gold-hi); }
-.ward-ring.curse .arc { stroke: var(--curse); filter: drop-shadow(0 0 6px var(--curse)); }
-.ward-label { margin-top: 2px; font-family: var(--serif); font-weight: 700; font-size: 16px; letter-spacing: 0.15em; text-transform: uppercase; color: var(--cream); text-shadow: 0 2px 4px #000; }
-.ward-ring.golden .ward-label { color: var(--gold-hi); }
-
 /* floating numbers */
 .float {
   position: absolute;
@@ -380,6 +365,9 @@ kbd {
 .float.perfect { color: #fff; font-size: 22px; }
 .float.curse { color: #d0a8ff; font-size: 22px; }
 .float.mana-f { color: var(--mana-hi); font-size: 20px; }
+.float.dmg.big { font-size: 42px; color: #fff6c0; }
+.float.miss { color: rgba(255, 240, 220, 0.6); font-size: 16px; font-style: italic; }
+.float.shotdown { color: var(--gold-hi); font-size: 22px; }
 
 /* menu cursor */
 #cursor {
