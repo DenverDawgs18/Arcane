@@ -24,6 +24,8 @@ export interface Settings {
   /** Which of the player's hands aims and fires. */
   handedness: 'right' | 'left';
   aimSensitivity: number;
+  /** How far a small palm movement sweeps the shield (gain multiplier). */
+  shieldSensitivity: number;
   /** 0..1 */
   aimAssist: number;
   quality: Quality;
@@ -45,6 +47,7 @@ export const DEFAULT_THRESHOLDS: GestureThresholds = {
 export const DEFAULT_SETTINGS: Settings = {
   handedness: 'right',
   aimSensitivity: 1,
+  shieldSensitivity: 1,
   aimAssist: 0.7,
   quality: 'high',
   volume: 0.8,

@@ -312,7 +312,7 @@ export class Hud {
       : [
           'A wisp of light follows your <b>casting hand</b>. Point and move it around.',
           '🤏 <b>Pinch</b> thumb and finger together: a flame gathers. Hold to let it grow, then <b>let go</b> to throw it where you point. A flick as you let go throws it faster.',
-          'It throws back! A <b>mark</b> shows where each bolt will land. ✋ Hold up an <b>open palm</b> (either hand) and move the golden shield over the mark.',
+          'It throws back! A <b>mark</b> shows where each bolt will land. ✋ Hold up an <b>open palm</b> beside your shoulder (either hand): small movements steer the golden shield over the mark.',
           'Blocked! Catch a bolt <b>dead centre</b> on your shield to reflect it back. You can also knock bolts out of the air with your own fire.',
           'Now finish it off. Every spell you learn has its own gesture, shown in your spellbook.',
         ];

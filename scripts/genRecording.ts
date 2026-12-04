@@ -1,7 +1,7 @@
 // Generates public/recordings/demo.json: a synthetic landmark stream for the real-time training
 // bout. The right hand points at the effigy and pinch-throws firebolts (pinch, hold to grow,
-// release); the left hand raises an open palm as a shield; between volleys it shows off a few
-// spell gestures (a sweep, an upward flick, a drawn circle).
+// release); the left hand raises an open palm beside you as a shield, steering it with small
+// movements; between volleys it shows off a few spell gestures (a sweep, a flick, a circle).
 // Use with `?replay=recordings/demo.json&autostart`; also a smoke test of the gesture pipeline.
 
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -32,8 +32,10 @@ for (let i = 0; i < DURATION * FPS; i++) {
   let ry = 0.67 + Math.sin(t * 1.1) * 0.025;
   let right: SynthHandSpec = { ...POSES.point };
   let left: SynthHandSpec = { ...IDLE };
-  const lx = 0.6 + Math.sin(t * 0.5) * 0.03;
-  const ly = 0.72;
+  // The off hand stays on its own side, near its shield home, and sweeps the shield with small
+  // movements (see src/input/shieldMap.ts).
+  const lx = 0.737 + Math.sin(t * 0.9) * 0.05;
+  const ly = 0.75 + Math.sin(t * 1.3) * 0.03;
 
   for (const th of THROWS) if (within(t, th, th + HOLD)) right = { ...POSES.pinch };
   for (const [a, b] of SHIELD) if (within(t, a, b)) left = { ...POSES.open };

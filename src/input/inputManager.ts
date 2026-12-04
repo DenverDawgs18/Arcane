@@ -7,6 +7,7 @@ import { Calibration, type Quad } from './calibration';
 import { GestureRecognizer } from './gestures';
 import type { FrameSource } from './handTracker';
 import { LandmarkRecorder } from './replay';
+import { HOME_LEFT, HOME_RIGHT, ShieldMapper } from './shieldMap';
 import { SpellGestureDetector, type SpellGestureId } from './spellGestures';
 import { emptyIntent, type GestureState, type HandGesture, type InputIntent, type LandmarkFrame, type Vec2 } from './types';
 import type { Settings } from '../settings';
@@ -103,6 +104,13 @@ export class InputManager {
   private palmOff: Vec2 = { x: 0, y: 0 };
   private palmAimOn = false;
   private palmOffOn = false;
+  /** Shields: each hand steers its own, from a home on its own side (see shieldMap.ts). */
+  private shieldAimMap = new ShieldMapper(HOME_RIGHT);
+  private shieldOffMap = new ShieldMapper(HOME_LEFT);
+  private shieldAim: Vec2 = { x: 0, y: 0 };
+  private shieldOff: Vec2 = { x: 0, y: 0 };
+  private shieldAimOn = false;
+  private shieldOffOn = false;
   private lastPoll = 0;
 
   constructor(private settings: Settings, target: HTMLElement) {
@@ -141,6 +149,9 @@ export class InputManager {
 
   applySettings(): void {
     this.recognizer.aimHand = this.settings.handedness === 'right' ? 'Right' : 'Left';
+    const right = this.settings.handedness === 'right';
+    this.shieldAimMap = new ShieldMapper(right ? HOME_RIGHT : HOME_LEFT);
+    this.shieldOffMap = new ShieldMapper(right ? HOME_LEFT : HOME_RIGHT);
   }
 
   setSource(src: FrameSource): void {
@@ -246,8 +257,12 @@ export class InputManager {
     const palmUp = (h: HandGesture) => handsOn && h.present && h.pose === 'open' && h.palmFacing;
     this.palmAimOn = this.trackPalm(g.aim, this.palmAim, this.palmAimOn, dt);
     this.palmOffOn = this.trackPalm(g.off, this.palmOff, this.palmOffOn, dt);
-    if (palmUp(g.aim)) it.shields.push({ ...this.palmAim });
-    if (palmUp(g.off)) it.shields.push({ ...this.palmOff });
+    const aimUp = palmUp(g.aim);
+    const offUp = palmUp(g.off);
+    this.shieldAimOn = this.trackShield(g.aim, aimUp, this.shieldAimMap, this.shieldAim, this.shieldAimOn, dt);
+    this.shieldOffOn = this.trackShield(g.off, offUp, this.shieldOffMap, this.shieldOff, this.shieldOffOn, dt);
+    if (aimUp) it.shields.push({ ...this.shieldAim });
+    if (offUp) it.shields.push({ ...this.shieldOff });
     if (!it.shields.length && (this.keys.has('Space') || this.keys.has('KeyQ'))) it.shields.push({ x: it.aim.x, y: it.aim.y });
     it.offPos = handsOn && g.off.present ? { ...this.palmOff } : null;
     it.offPinch = handsOn && g.off.present && g.off.pose === 'pinch';
@@ -278,6 +293,28 @@ export class InputManager {
       it.handLost = 0;
     }
     return it;
+  }
+
+  /** A raised palm's shield: high-gain, anchored on the hand's own side, smoothed adaptively. */
+  private trackShield(h: HandGesture, up: boolean, map: ShieldMapper, out: Vec2, was: boolean, dt: number): boolean {
+    if (!up) return false;
+    const palm = {
+      x: h.wrist.x + (h.fingertip.x - h.wrist.x) * 0.62,
+      y: h.wrist.y + (h.fingertip.y - h.wrist.y) * 0.62,
+    };
+    const m = map.map(palm, this.settings.shieldSensitivity, true, dt);
+    if (!was) {
+      out.x = m.x;
+      out.y = m.y;
+    } else {
+      // Heavier smoothing when still (the gain magnifies jitter), lighter when sweeping.
+      const sp = Math.hypot(m.x - out.x, m.y - out.y) / Math.max(dt, 1e-3);
+      const rate = Math.min(40, 9 + sp * 9);
+      const k = 1 - Math.exp(-dt * rate);
+      out.x += (m.x - out.x) * k;
+      out.y += (m.y - out.y) * k;
+    }
+    return true;
   }
 
   /** A hand's palm on screen: two-thirds of the way from the wrist to the fingertip, smoothed. */

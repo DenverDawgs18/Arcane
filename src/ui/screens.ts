@@ -291,6 +291,7 @@ export class Screens {
         <h3>Hands</h3>
         <div class="field"><span>Casting hand</span>${seg('s-hand', ['right', 'left'], settings.handedness)}<span></span></div>
         ${slider('s-sens', 'Pointer sensitivity', 0.6, 1.8, 0.05, settings.aimSensitivity)}
+        ${slider('s-ssens', 'Shield sensitivity', 0.5, 2, 0.05, settings.shieldSensitivity)}
         <h3>Gesture thresholds</h3>
         ${slider('s-pon', 'Pinch engage (palm units)', 0.15, 0.6, 0.01, th.pinchOn)}
         ${slider('s-poff', 'Pinch release', 0.2, 0.8, 0.01, th.pinchOff)}
@@ -319,6 +320,7 @@ export class Screens {
       });
     };
     bindSlider('s-sens', (v) => (settings.aimSensitivity = v));
+    bindSlider('s-ssens', (v) => (settings.shieldSensitivity = v));
     bindSlider('s-pon', (v) => (th.pinchOn = v));
     bindSlider('s-poff', (v) => (th.pinchOff = v));
     bindSlider('s-ext', (v) => (th.extend = v));
