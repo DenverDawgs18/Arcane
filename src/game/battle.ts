@@ -111,6 +111,8 @@ export interface MyShot {
   pierce: boolean;
   /** Original foe shot kind for hurled/reflected bolts (for colour). */
   from_kind?: ShotKind;
+  /** A curse this firebolt is seeking out (ordinary shields can't stop curses). */
+  target?: FoeShot;
 }
 
 export interface Sigil {
@@ -131,7 +133,7 @@ export interface Wave {
 
 export type HandCharge =
   | { kind: 'fire'; t: number }
-  | { kind: 'grab'; shot: FoeShot }
+  | { kind: 'grab'; shot: FoeShot; off: boolean }
   | { kind: 'lightning'; t: number; strength: number }
   | null;
 
@@ -438,12 +440,13 @@ export class Battle {
     }
 
     if (c?.kind === 'grab') {
-      if (cur) {
-        c.shot.pos = { ...cur };
+      const hand = c.off ? input.offPos : cur;
+      if (hand) {
+        c.shot.pos = { ...hand };
         c.shot.depth = 0.12;
       }
-      if (!input.pinch) {
-        this.hurl(c.shot, cur ?? c.shot.pos, input.cursorVel);
+      if (c.off ? !input.offPinch : !input.pinch) {
+        this.hurl(c.shot, hand ?? c.shot.pos, input.cursorVel);
         this.charge = null;
       }
       return;
@@ -458,6 +461,17 @@ export class Battle {
       return;
     }
 
+    // Off hand pinches alone: Grasp seizes the next bolt to land, wherever it is.
+    if (offEdge && !input.pinch && !c && this.level('grasp') && !this.tutorialBlocksCasting()) {
+      const next = this.foeShots.filter((s) => s.kind !== 'melee' && !s.held && s.depth <= 0.92).sort((a, b) => a.depth - b.depth)[0];
+      if (next && this.pay('grasp')) {
+        next.held = true;
+        this.charge = { kind: 'grab', shot: next, off: true };
+        this.emit({ type: 'grab', shot: next });
+        return;
+      }
+    }
+
     if (pinchEdge && cur && !this.tutorialBlocksCasting()) {
       // Pinching an incoming bolt seizes it (Grasp); otherwise a flame starts to gather.
       if (this.level('grasp')) {
@@ -465,14 +479,14 @@ export class Battle {
         for (const s of this.foeShots) {
           if (s.kind === 'melee' || s.held || s.depth > 0.92) continue;
           const d = this.dist(s.pos, cur) - s.radius;
-          if (d < 0.16 && d < bd) {
+          if (d < 0.32 && d < bd) {
             best = s;
             bd = d;
           }
         }
         if (best && this.pay('grasp')) {
           best.held = true;
-          this.charge = { kind: 'grab', shot: best };
+          this.charge = { kind: 'grab', shot: best, off: false };
           this.emit({ type: 'grab', shot: best });
           return;
         }
@@ -529,22 +543,9 @@ export class Battle {
     }
   }
 
-  /** Aim a throw: where the hand points, carried on by a flick, nudged onto the foe if close. */
-  aimThrow(at: V2, vel: V2, travel: number): V2 {
-    const sp = Math.hypot(vel.x, vel.y);
-    const k = sp > 0.8 ? Math.min(0.28, 0.9 / sp) : 0;
-    const t = { x: clamp(at.x + vel.x * k, -1.2, 1.2), y: clamp(at.y + vel.y * k, -1.2, 1.2) };
-    const fx = this.foeXAt(travel);
-    const c = { x: fx, y: this.foeBox.y };
-    const b = this.foeBox;
-    const dx = ((t.x - fx) * this.aspect) / (b.w * this.aspect + 0.3);
-    const dy = (t.y - b.y) / (b.h + 0.3);
-    if (dx * dx + dy * dy <= 1) {
-      // aim assist: pull toward the body so near-misses land
-      t.x += (c.x - t.x) * 0.6;
-      t.y += (c.y - t.y) * 0.45;
-    }
-    return t;
+  /** Where a throw goes: always the foe. Your spells find their mark; you never have to aim. */
+  aimThrow(_at: V2, _vel: V2, travel: number): V2 {
+    return { x: this.foeXAt(travel), y: this.foeBox.y };
   }
 
   private dmgMul(): number {
@@ -560,6 +561,11 @@ export class Battle {
       id: this.nextId++, kind: 'fire', spell: 'firebolt', from: { ...at }, to, pos: { ...at }, depth: 0, t: 0, travel,
       dmg: scaleF(4 + 6 * k, lvl) * (sp > 2.5 ? 1.15 : 1), size: 0.05 + 0.06 * k, chill: 0, pierce: false,
     };
+    // A curse in flight? The flame seeks it out instead: shields can't stop curses.
+    const curse = this.foeShots
+      .filter((e) => e.kind === 'curse' && !e.held && e.depth > 0.2 && !this.myShots.some((m) => m.target === e))
+      .sort((a, b) => a.depth - b.depth)[0];
+    if (curse) shot.target = curse;
     this.myShots.push(shot);
     this.emit({ type: 'throw', shot });
   }
@@ -667,16 +673,16 @@ export class Battle {
         return true;
       }
       case 'flameWave': {
-        const y = clamp(at.y, -0.6, 0.6);
+        const y = this.foeBox.y - 0.25;
         this.waves.push({ id: this.nextId++, y, depth: 0, hitFoe: false });
         this.emit({ type: 'cast', spell, level: lvl, at: { x: 0, y } });
         return true;
       }
       case 'sigil': {
-        const c = input.circle ?? { at, r: 0.3 };
-        const r = clamp(c.r, 0.16, 0.5);
-        this.sigils.push({ id: this.nextId++, pos: { ...c.at }, r, depth: SIGIL_DEPTH, until: this.time + 5 + (lvl - 1) * 2, born: this.time });
-        this.emit({ type: 'cast', spell, level: lvl, at: c.at });
+        // It places itself, and glides to meet whatever is about to come through.
+        const pos = this.sigilTarget() ?? { x: 0, y: -0.1 };
+        this.sigils.push({ id: this.nextId++, pos, r: 0.3, depth: SIGIL_DEPTH, until: this.time + 5 + (lvl - 1) * 2, born: this.time });
+        this.emit({ type: 'cast', spell, level: lvl, at: pos });
         return true;
       }
       case 'gale': {
@@ -922,6 +928,21 @@ export class Battle {
     }, true);
   }
 
+  /** Where the next bolt to reach the sigil plane will cross it. */
+  private sigilTarget(): V2 | null {
+    let best: FoeShot | null = null;
+    for (const s of this.foeShots) {
+      if (s.kind === 'melee' || s.held || s.depth <= SIGIL_DEPTH) continue;
+      if (!best || s.depth < best.depth) best = s;
+    }
+    if (!best) return null;
+    const k = 1 - SIGIL_DEPTH;
+    return {
+      x: best.from.x + (best.to.x - best.from.x) * k,
+      y: best.from.y + (best.to.y - best.from.y) * k + Math.sin(k * Math.PI) * 0.08,
+    };
+  }
+
   /** Spread landing spots across your view so you have to move your palm. */
   private pickTargets(n: number): V2[] {
     const out: V2[] = [];
@@ -965,13 +986,31 @@ export class Battle {
       const k = Math.min(1, s.t / s.travel);
       const prevDepth = s.depth;
       s.depth = s.kind === 'hurl' ? 0.12 + 0.88 * k : k;
+      const tg = s.target && this.foeShots.includes(s.target) && !s.target.held ? s.target : null;
+      if (tg) {
+        // seeking a curse: steer onto it and burn it up when the two meet
+        s.to.x = tg.pos.x;
+        s.to.y = tg.pos.y;
+        s.pos.x = s.from.x + (s.to.x - s.from.x) * k;
+        s.pos.y = s.from.y + (s.to.y - s.from.y) * k;
+        if (s.depth >= tg.depth - 0.02) {
+          this.foeShots = this.foeShots.filter((x) => x !== tg);
+          this.myShots = this.myShots.filter((x) => x !== s);
+          this.emit({ type: 'shotDown', shot: tg, by: s.spell, at: { ...tg.pos } });
+        }
+        continue;
+      }
+      s.target = undefined;
+      // home in on the foe wherever it moves
+      s.to.x = this.foe.x;
+      s.to.y = this.foeBox.y;
       s.pos.x = s.from.x + (s.to.x - s.from.x) * k;
       s.pos.y = s.from.y + (s.to.y - s.from.y) * k;
       // smash enemy bolts in its path
       for (const e of [...this.foeShots]) {
         if (e.kind === 'melee' || e.held) continue;
         const near = Math.abs(e.depth - s.depth) < 0.14 || (e.depth <= prevDepth + 0.05 && e.depth >= s.depth - 0.05 && e.depth >= prevDepth - 0.05);
-        if (near && this.dist(e.pos, s.pos) < e.radius + s.size + 0.03) {
+        if (near && this.dist(e.pos, s.pos) < e.radius + s.size + 0.15) {
           this.foeShots = this.foeShots.filter((x) => x !== e);
           this.emit({ type: 'shotDown', shot: e, by: s.spell, at: { ...e.pos } });
           if (!s.pierce) {
@@ -997,14 +1036,14 @@ export class Battle {
       w.depth = Math.min(1, w.depth + dt / 0.65);
       for (const e of [...this.foeShots]) {
         if (e.kind === 'melee' || e.held) continue;
-        if (e.depth <= w.depth + 0.06 && e.depth >= prev - 0.1 && Math.abs(e.pos.y - w.y) < 0.5) {
+        if (e.depth <= w.depth + 0.06 && e.depth >= prev - 0.1) {
           this.foeShots = this.foeShots.filter((x) => x !== e);
           this.emit({ type: 'shotDown', shot: e, by: 'flameWave', at: { ...e.pos } });
         }
       }
       if (w.depth >= 1 && !w.hitFoe) {
         w.hitFoe = true;
-        if (!frozen && Math.abs(this.foeBox.y - w.y) < this.foeBox.h + 0.5) {
+        if (!frozen) {
           const lvl = this.level('flameWave');
           this.damageFoe(scaleF(5, lvl), 'flameWave', this.foeCenter(), false);
           this.foe.burn += scale(6, lvl);
@@ -1014,6 +1053,16 @@ export class Battle {
     }
 
     this.sigils = this.sigils.filter((s) => s.until > this.time);
+    if (this.sigils.length) {
+      const tgt = this.sigilTarget();
+      if (tgt) {
+        const g = 1 - Math.exp(-dt * 9);
+        for (const sg of this.sigils) {
+          sg.pos.x += (tgt.x - sg.pos.x) * g;
+          sg.pos.y += (tgt.y - sg.pos.y) * g;
+        }
+      }
+    }
     if (this.tether > 0) this.tether = Math.max(0, this.tether - dt);
 
     // theirs

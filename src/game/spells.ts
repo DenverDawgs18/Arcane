@@ -45,22 +45,22 @@ export const SPELLS: Record<SpellId, SpellDef> = {
   firebolt: {
     id: 'firebolt', name: 'Firebolt', gesture: null, how: 'Pinch to conjure, release to throw', glyph: '🤏',
     mana: 0, school: 'fire', draftable: true,
-    desc: (l) => `Pinch and a flame gathers at your fingertips; hold to let it grow, then let go (or fling) to throw it where you point. ${scale(4, l)} to ${scale(10, l)} damage. It can knock enemy bolts out of the air.`,
+    desc: (l) => `Pinch and a flame gathers at your fingertips; hold to let it grow, then let go (or fling) and it flies straight at the foe. No aiming needed. ${scale(4, l)} to ${scale(10, l)} damage. It can knock enemy bolts out of the air.`,
   },
   frostLance: {
-    id: 'frostLance', name: 'Frost Lance', gesture: 'flickUp', how: 'Point, then flick your finger up', glyph: '☝️↑',
+    id: 'frostLance', name: 'Frost Lance', gesture: 'flickUp', how: 'Flick your pointing finger up', glyph: '☝️↑',
     mana: 1, school: 'frost', draftable: true,
-    desc: (l) => `A lance of ice flies where you were pointing: ${scale(8, l)} damage, shatters every bolt in its path, and Chills the foe (slower for 4 s).`,
+    desc: (l) => `A lance of ice flies straight at the foe: ${scale(8, l)} damage, shatters every bolt in its path, and Chills the foe (slower for 4 s).`,
   },
   flameWave: {
     id: 'flameWave', name: 'Wave of Flame', gesture: 'swipe', how: 'Sweep your open palm sideways', glyph: '✋↔',
     mana: 2, school: 'fire', draftable: true,
-    desc: (l) => `A wall of fire rolls out at the height of your hand, burning up every bolt it meets, then the foe: ${scale(5, l)} damage and Burn ${scale(6, l)}.`,
+    desc: (l) => `A wall of fire rolls across the whole field, burning up every bolt in flight, then the foe: ${scale(5, l)} damage and Burn ${scale(6, l)}.`,
   },
   sigil: {
     id: 'sigil', name: 'Sigil of Warding', gesture: 'circle', how: 'Draw a circle in the air', glyph: '☝️⟳',
     mana: 1, school: 'ward', draftable: true,
-    desc: (l) => `The circle you draw becomes a burning sigil, right where you drew it and as big as you drew it. For ${5 + (l - 1) * 2} s it stops every bolt and curse that flies through it.`,
+    desc: (l) => `Draw a circle anywhere and a burning sigil appears. For ${5 + (l - 1) * 2} s it places itself in the path of each incoming bolt or curse and stops it.`,
   },
   lightning: {
     id: 'lightning', name: 'Chain Lightning', gesture: null, how: 'Pinch with both hands, pull apart, let go', glyph: '🤏⚡🤏',
@@ -68,9 +68,9 @@ export const SPELLS: Record<SpellId, SpellDef> = {
     desc: (l) => `Lightning crackles between your hands; the further apart you stretch it, the harder it strikes (up to ${scale(20, l)}). Always interrupts and stuns.`,
   },
   grasp: {
-    id: 'grasp', name: 'Grasp', gesture: null, how: 'Pinch an incoming bolt, then throw it back', glyph: '🤏↺',
+    id: 'grasp', name: 'Grasp', gesture: null, how: 'Off-hand pinch to seize a bolt, let go to hurl it', glyph: '🤏↺',
     mana: 1, school: 'mind', draftable: true,
-    desc: (l) => `Pinch an enemy bolt in mid-air to seize it. It follows your hand until you let go, then flies back at its owner for ${Math.round((1.5 + 0.35 * (l - 1)) * 100)}% damage.`,
+    desc: (l) => `Pinch with your off hand (or pinch near a bolt) to seize the next enemy bolt in mid-air. It follows your hand until you let go, then flies back at its owner for ${Math.round((1.5 + 0.35 * (l - 1)) * 100)}% damage.`,
   },
   gale: {
     id: 'gale', name: 'Gale', gesture: 'push', how: 'Push both palms toward the screen', glyph: '🤲⇢',

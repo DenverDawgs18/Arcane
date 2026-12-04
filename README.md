@@ -30,11 +30,11 @@ The webcam needs a secure context. `localhost` and the deployed HTTPS site both 
 
 Everything happens in real time and in the space in front of you: your hands move things on the screen directly.
 
-- **Throw fire.** Your pointing hand steers a wisp of light. **Pinch** and a flame gathers at your fingertips; the longer you hold, the bigger it grows (4 to 10 damage). **Let go** to throw it where you point. Flick your hand as you let go and it flies faster and harder. Firebolt is free, so you can throw as often as you like.
+- **Throw fire.** Your pointing hand steers a wisp of light. **Pinch** and a flame gathers at your fingertips; the longer you hold, the bigger it grows (4 to 10 damage). **Let go** and it flies straight at the foe: you never have to aim. Flick your hand as you let go and it flies faster and harder. Firebolt is free, so you can throw as often as you like.
 - **Shield yourself.** The foe's next move and a wind-up bar are always shown under its name. When it throws, a **mark** appears where each bolt will land. Hold up an **open palm** beside your shoulder (either hand) and steer the golden shield over the mark. Each hand steers from its own side: small movements sweep the shield across the whole screen, so your hand never has to cross your face (adjust with *Shield sensitivity* in Settings). Catch a bolt dead centre for a **perfect block**: it flies straight back at the foe. Melee blows (*raise a palm*) are caught by any shield; raise it just as the blow lands to **parry**.
 - **Shoot things down.** Your firebolts smash enemy bolts they meet in the air, and some spells clear the sky entirely.
 - **Mana** (the blue bar) refills steadily on its own. Spells beyond Firebolt cost mana; channelled spells cost it per second.
-- **Curses** (purple) pass through an ordinary shield. Learn **Holy Ward** to block them, or cleanse them with Mending Light.
+- **Curses** (purple) pass through an ordinary shield. Throw fire while one is in flight and the flame seeks it out and burns it up. Or learn **Holy Ward** to block them, or cleanse them with Mending Light.
 - **Charged attacks:** some foes stop to gather power for a devastating blow. A *Break* bar appears: deal enough damage before the time runs out (or hit it with Chain Lightning or Gale) to stagger it instead.
 - **The run:** a short training bout, then three acts of two random foes and a boss each. After every win you pick one of three rewards: a new spell, an empowered spell (up to level III), more health, or more mana with faster regeneration. You heal a little after each battle and a lot after each boss. Fall, and the run is over.
 
@@ -44,11 +44,11 @@ Everything happens in real time and in the space in front of you: your hands mov
 | --- | --- | --- | --- |
 | Firebolt | 🤏 Pinch, hold to grow, release (or fling) to throw | free | 4 to 10 damage; knocks bolts out of the air |
 | Ward | ✋ Open palm: a shield where your hand is | always | Blocks a bolt; dead centre reflects it; parries melee |
-| Frost Lance | ☝️↑ Point, then flick your finger upward | 1 | 8 damage, pierces every bolt in its path, Chill (foe slows for 4 s) |
-| Wave of Flame | ✋↔ Sweep your open palm sideways | 2 | A wall of fire at your hand's height burns up bolts, then 5 damage + Burn 6 |
-| Sigil of Warding | ☝️⟳ Draw a circle in the air | 1 | A burning sigil, where and as big as you drew it, stops everything for 5 s |
+| Frost Lance | ☝️↑ Flick your pointing finger upward | 1 | 8 damage, pierces every bolt in its path, Chill (foe slows for 4 s) |
+| Wave of Flame | ✋↔ Sweep your open palm sideways | 2 | A wall of fire burns up every bolt in flight, then 5 damage + Burn 6 |
+| Sigil of Warding | ☝️⟳ Draw a circle in the air | 1 | A burning sigil that, for 5 s, puts itself in the path of each incoming bolt |
 | Chain Lightning | 🤏⚡🤏 Pinch with both hands, pull apart, let go | 2 | Up to 20 damage the wider you stretch it; always interrupts |
-| Grasp | 🤏↺ Pinch an incoming bolt, then throw it back | 1 | Seize an enemy bolt in mid-air and hurl it back for 150% damage |
+| Grasp | 🤏↺ Pinch with your off hand, then let go | 1 | Seize the next enemy bolt in mid-air and hurl it back for 150% damage |
 | Gale | 🤲⇢ Push both palms toward the screen | 2 | Blows every bolt away, 4 damage, Weak, interrupts |
 | Leech Life | 🤏↩ Pinch, then pull your hand back toward you | 2 | A blood tether drains 3 life a second for 3 s |
 | Mending Light | 🙏 Hold both palms together | 1/s | Heal 6 a second while you hold; cleanses curses |
@@ -115,7 +115,7 @@ src/
 
 How the game stays forgiving of webcam latency and jitter:
 
-- **Direct manipulation, not timing tests.** The things you do most (aim, pinch, raise a palm) are continuous: the wisp, the flame and the shields follow your hands every frame, so you correct as you go instead of hoping a gesture registers. Shields are generous (a large catch radius, any shield catches melee) and every bolt shows its landing mark from the moment it is thrown, so there is always more than a second to react. Thrown firebolts are pulled toward the foe when you aim close.
+- **Direct manipulation, not timing tests.** The things you do most (aim, pinch, raise a palm) are continuous: the wisp, the flame and the shields follow your hands every frame, so you correct as you go instead of hoping a gesture registers. Shields are generous (a large catch radius, any shield catches melee) and every bolt shows its landing mark from the moment it is thrown, so there is always more than a second to react. Nothing you cast needs aiming: firebolts, lances and hurled bolts home in on the foe, and the sigil places itself.
 - **Pose classifier.** Finger extension is computed from 3D joint angles plus a tip-reach ratio. Every distance is normalized by palm size, so results don't depend on how far you sit. A new pose must persist for a short hold time before it is accepted. Pinch engages fast and uses distance hysteresis (engage below 0.32 palm units, release above 0.48).
 - **Spell gestures** are recognized from short trajectories of the casting hand: a sweep needs 17% of the frame sideways within 0.3 s with an open palm; a flick needs a straight 14% upward snap while pointing; a circle needs ~290° of turning around a stable centre. Motion gestures share a cooldown so one movement can't fire twice. Holds latch once completed and decay rather than reset if a frame drops.
 - **Feedback.** Every recognized gesture produces a named flourish within a frame. Holds show a progress bar, gestures for unlearned spells say which spell they belong to, and the camera preview shows the pose labels.

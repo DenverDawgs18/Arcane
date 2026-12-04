@@ -33,7 +33,7 @@ export function intentText(m: Move, dmg: number): { icon: string; text: string; 
     case 'heal':
       return { icon: '✚', text: `${m.name} · heal`, cls: 'heal' };
     case 'curse':
-      return { icon: '☠', text: `${m.name} · ${m.curse === 'weak' ? 'Weakness' : m.curse === 'hex' ? 'Hex' : 'Burn'} <small>shoot it down</small>`, cls: 'curse' };
+      return { icon: '☠', text: `${m.name} · ${m.curse === 'weak' ? 'Weakness' : m.curse === 'hex' ? 'Hex' : 'Burn'} <small>throw fire at it</small>`, cls: 'curse' };
     case 'charge':
       return { icon: '⚡', text: `${m.name} then ${m.next.name}`, cls: 'charge' };
   }
@@ -304,14 +304,14 @@ export class Hud {
     const hints = keyboard
       ? [
           'Your <b>mouse</b> is your casting hand: a wisp of light follows it.',
-          'Hold the <b>mouse button</b>: a flame gathers. Hold to let it grow, then <b>release</b> to throw it at the effigy. Flick the mouse as you let go to throw it faster.',
+          'Hold the <b>mouse button</b>: a flame gathers. Hold to let it grow, then <b>release</b>: it flies at the effigy by itself. Flick the mouse as you let go to throw it faster.',
           'It throws back! A <b>mark</b> shows where each bolt will land. Hold <kbd>Space</kbd> to raise your ward at the mouse, and cover the mark.',
           'Blocked! Catch a bolt <b>dead centre</b> on your ward to reflect it back at the effigy. You can also knock bolts out of the air with your own fire.',
           'Now finish it off. Every spell you learn has its own gesture, shown in your spellbook.',
         ]
       : [
           'A wisp of light follows your <b>casting hand</b>. Point and move it around.',
-          '🤏 <b>Pinch</b> thumb and finger together: a flame gathers. Hold to let it grow, then <b>let go</b> to throw it where you point. A flick as you let go throws it faster.',
+          '🤏 <b>Pinch</b> thumb and finger together: a flame gathers. Hold to let it grow, then <b>let go</b>: it flies at the effigy by itself, no aiming needed. A flick as you let go throws it faster.',
           'It throws back! A <b>mark</b> shows where each bolt will land. ✋ Hold up an <b>open palm</b> beside your shoulder (either hand): small movements steer the golden shield over the mark.',
           'Blocked! Catch a bolt <b>dead centre</b> on your shield to reflect it back. You can also knock bolts out of the air with your own fire.',
           'Now finish it off. Every spell you learn has its own gesture, shown in your spellbook.',

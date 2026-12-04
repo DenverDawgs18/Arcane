@@ -64,11 +64,11 @@ describe('Battle: throwing fire', () => {
     expect(slow.foe.maxHp - slow.foe.hp).toBeGreaterThan(quick.foe.maxHp - quick.foe.hp + 3);
   });
 
-  it('throwing away from the foe misses', () => {
-    const b = battle(foe([IDLE], { tempo: 99 }));
+  it('no aiming: a throw from anywhere finds the foe, even as it moves', () => {
+    const b = battle(foe([IDLE], { tempo: 99, strafe: 0.4 }));
     throwAt(b, { x: -0.9, y: -0.8 });
-    expect(b.foe.hp).toBe(b.foe.maxHp);
-    expect(types(b)).toContain('miss');
+    expect(b.foe.hp).toBeLessThan(b.foe.maxHp);
+    expect(types(b)).not.toContain('miss');
   });
 
   it('a flick carries the throw onto the foe', () => {
@@ -219,9 +219,9 @@ describe('Battle: spells', () => {
     expect(b.foe.maxHp - b.foe.hp).toBeGreaterThanOrEqual(8);
   });
 
-  it('a drawn Sigil stops bolts that fly through it', () => {
+  it('a Sigil, drawn anywhere, places itself in the path of the next bolt', () => {
     const b = battle(foe([IDLE], { tempo: 99 }), ['sigil']);
-    b.update(DT, input({ gestures: ['circle'], circle: { at: { x: 0.3, y: -0.2 }, r: 0.3 } }));
+    b.update(DT, input({ gestures: ['circle'], circle: { at: { x: -0.8, y: 0.6 }, r: 0.2 } }));
     expect(b.sigils.length).toBe(1);
     shot(b, 'bolt', { x: 0.3, y: -0.2 }, { from: { x: 0.3, y: 0.2 }, pos: { x: 0.3, y: 0.2 } });
     run(b, 1.3);
@@ -229,11 +229,23 @@ describe('Battle: spells', () => {
     expect(b.events.find((e) => e.type === 'shotDown')).toMatchObject({ by: 'sigil' });
   });
 
+  it('Grasp: an off-hand pinch seizes the next bolt, wherever it is; letting go hurls it home', () => {
+    const b = battle(foe([IDLE], { tempo: 99 }), ['grasp']);
+    const s = shot(b, 'bolt', { x: -0.6, y: -0.4 }, { travel: 1.5 });
+    run(b, 0.5);
+    run(b, 0.6, input({ offPos: { x: -0.9, y: -0.6 }, offPinch: true }));
+    expect(s.held).toBe(true);
+    run(b, 0.6, input({ offPos: { x: -0.9, y: -0.6 } }));
+    expect(b.foe.maxHp - b.foe.hp).toBeGreaterThanOrEqual(8);
+    expect(b.player.hp).toBe(b.player.maxHp);
+  });
+
   it('Wave of Flame burns up bolts in flight and scorches the foe', () => {
     const b = battle(foe([IDLE], { tempo: 99 }), ['flameWave']);
     shot(b, 'bolt', { x: 0.3, y: -0.2 });
+    shot(b, 'bolt', { x: -0.5, y: 0.5 }, { id: 998 });
     run(b, 0.3);
-    b.update(DT, input({ gestures: ['swipe'], cursor: { x: 0, y: 0 } }));
+    b.update(DT, input({ gestures: ['swipe'], cursor: { x: 0, y: -0.9 } }));
     run(b, 1.2);
     expect(b.player.hp).toBe(b.player.maxHp);
     expect(b.foe.hp).toBeLessThan(b.foe.maxHp);
@@ -272,5 +284,17 @@ describe('Battle: spells', () => {
     const d = battle(foe([{ ...BOLT, dmg: 80 }]));
     run(d, 5);
     expect(d.phase).toBe('defeat');
+  });
+});
+
+describe('Battle: no aiming', () => {
+  it('a firebolt thrown while a curse is in flight seeks it out and burns it up', () => {
+    const b = battle(foe([IDLE], { tempo: 99 }));
+    shot(b, 'curse', { x: -0.6, y: -0.4 }, { travel: 1.9 });
+    run(b, 0.3);
+    throwAt(b, { x: 0.8, y: -0.8 }, 0.2);
+    expect(b.events.find((e) => e.type === 'shotDown')).toBeTruthy();
+    run(b, 2);
+    expect(b.player.weak).toBe(0);
   });
 });
