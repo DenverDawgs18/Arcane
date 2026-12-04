@@ -3,7 +3,7 @@
 
 import './ui/style.css';
 import { AudioEngine } from './audio/audio';
-import { Battle, type BattleInput } from './game/battle';
+import { Battle, type BattleEvent, type BattleInput } from './game/battle';
 import { ACTS, TRAINING_FOE } from './game/foes';
 import { newPlayer, Run, type Reward } from './game/run';
 import { SPELLS, type SpellId } from './game/spells';
@@ -50,6 +50,9 @@ class App {
   private bothSeenFor = 0;
   private afterCalibrate: 'start' | 'resume' = 'start';
   private overAt = -1;
+  /** Hit-stop: seconds of slowed time left, and how slow (time scale). */
+  private hitStop = 0;
+  private hitScale = 1;
   private hoverBtn: HTMLElement | null = null;
   private settingsReturn: AppState = 'title';
   private toastTimer = 0;
@@ -422,10 +425,26 @@ class App {
     };
   }
 
+  private hitStopFor(ev: BattleEvent): void {
+    const stop = (secs: number, scale: number) => {
+      if (secs >= this.hitStop) {
+        this.hitStop = secs;
+        this.hitScale = scale;
+      }
+    };
+    if (ev.type === 'blocked' && ev.result === 'perfect') stop(0.12, 0.08);
+    else if (ev.type === 'foeHit' && (ev.big || ev.damage >= 12)) stop(0.08, 0.12);
+    else if (ev.type === 'interrupt') stop(0.14, 0.1);
+    else if (ev.type === 'victory') stop(0.7, 0.25);
+  }
+
   private frame(now: number): void {
     requestAnimationFrame((t) => this.frame(t));
-    const dt = Math.min(0.1, (now - this.last) / 1000);
+    const realDt = Math.min(0.1, (now - this.last) / 1000);
     this.last = now;
+    // Hit-stop: a heartbeat of slowed time on the big moments makes them land.
+    const dt = this.hitStop > 0 ? realDt * this.hitScale : realDt;
+    this.hitStop = Math.max(0, this.hitStop - realDt);
     this.debug.tick(dt);
     const intent = this.input.poll(now);
     if (intent.gestures.length) this.debug.lastGesture = intent.gestures.join(', ');
@@ -450,6 +469,7 @@ class App {
       for (const ev of d.events) {
         this.audio.play(ev);
         this.hud.onEvent(ev, d, this.keyboardMode);
+        this.hitStopFor(ev);
         if (ev.type === 'foeCharge') this.audio.setMood('tense');
         if (ev.type === 'interrupt' || ev.type === 'start') this.audio.setMood('duel');
         if (ev.type === 'victory' || ev.type === 'defeat') this.audio.setMood(ev.type === 'victory' ? 'calm' : 'off');

@@ -197,13 +197,13 @@ export function emptyBattleInput(): BattleInput {
 
 // --- tuning ---------------------------------------------------------------------------------------
 
-export const HP_SCALE = 2.5;
+export const HP_SCALE = 3.2;
 export const SHIELD_R = 0.24;
 /** A block within this fraction of the shield radius is dead centre: the bolt is reflected. */
 export const PERFECT_FRAC = 0.5;
 /** A melee blow warded within this many seconds of raising the palm is parried. */
 export const PARRY_WINDOW = 0.4;
-export const FIRE_CHARGE_TIME = 0.7;
+export const FIRE_CHARGE_TIME = 0.95;
 export const SIGIL_DEPTH = 0.35;
 const BURN_RATE = 2;
 const MELEE_TRAVEL = 0.55;

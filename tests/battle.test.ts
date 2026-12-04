@@ -266,7 +266,7 @@ describe('Battle: spells', () => {
   });
 
   it('killing the foe wins; falling loses', () => {
-    const b = battle(foe([IDLE], { tempo: 99, hp: 3 }));
+    const b = battle(foe([IDLE], { tempo: 99, hp: 1 }));
     throwAt(b, b.foeCenter());
     expect(b.phase).toBe('victory');
     const d = battle(foe([{ ...BOLT, dmg: 80 }]));
